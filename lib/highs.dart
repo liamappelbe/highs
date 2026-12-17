@@ -15,6 +15,7 @@
 /// Dart bindings and high-level API for [HiGHS](https://highs.dev/).
 library;
 
+export 'src/highs.dart';
 export 'src/highs_bindings.g.dart';
 export 'src/matrix.dart';
 export 'src/util.dart';
