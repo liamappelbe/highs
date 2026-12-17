@@ -16,4 +16,5 @@
 library;
 
 export 'src/highs_bindings.g.dart';
+export 'src/matrix.dart';
 export 'src/util.dart';
