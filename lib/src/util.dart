@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import 'dart:ffi' as ffi;
+
 import 'highs_bindings.g.dart';
 
 /// Exception thrown when a HiGHS API call fails.
@@ -143,4 +145,40 @@ enum HighsSolutionStatus {
 
   static HighsSolutionStatus fromValue(int value) =>
       _enumFromValue(values, (e) => e.value, value, 'HighsSolutionStatus');
+}
+
+/// Throws an [ArgumentError] if [actual] does not equal [expected].
+void checkLength(int actual, int expected, String name) {
+  if (actual != expected) {
+    throw ArgumentError.value(
+      actual,
+      name,
+      'Length ($actual) must match expected dimension ($expected).',
+    );
+  }
+}
+
+/// Allocates and copies a [List<double>] to native `double` array memory using
+/// [allocator].
+ffi.Pointer<ffi.Double> copyDoubleList(
+  ffi.Allocator allocator,
+  List<double> list,
+) {
+  if (list.isEmpty) return ffi.nullptr;
+  final ptr = allocator<ffi.Double>(list.length);
+  for (var i = 0; i < list.length; i++) {
+    ptr[i] = list[i];
+  }
+  return ptr;
+}
+
+/// Allocates and copies a [List<int>] to native [HighsInt] array memory using
+/// [allocator].
+ffi.Pointer<HighsInt> copyIntList(ffi.Allocator allocator, List<int> list) {
+  if (list.isEmpty) return ffi.nullptr;
+  final ptr = allocator<HighsInt>(list.length);
+  for (var i = 0; i < list.length; i++) {
+    ptr[i] = list[i];
+  }
+  return ptr;
 }

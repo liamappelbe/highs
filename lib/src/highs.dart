@@ -13,13 +13,16 @@
 // limitations under the License.
 
 import 'dart:ffi' as ffi;
+import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
 import 'highs_bindings.g.dart';
+import 'matrix.dart';
 import 'util.dart';
 
 part 'options.g.dart';
+part 'solution.dart';
 
 /// High-level wrapper around a native HiGHS optimization instance.
 class Highs implements ffi.Finalizable {
@@ -199,6 +202,216 @@ class Highs implements ffi.Finalizable {
   /// Resets all options to their default values.
   void resetOptions() {
     checkStatus(Highs_resetOptions(pointer), 'Highs_resetOptions');
+  }
+
+  void _passModel({
+    required List<double> colCost,
+    required List<double> colLower,
+    required List<double> colUpper,
+    required List<double> rowLower,
+    required List<double> rowUpper,
+    required Matrix a,
+    required HighsObjSense sense,
+    required double offset,
+    List<HighsVarType>? integrality,
+  }) {
+    final p = pointer;
+    final numCol = a.cols;
+    final numRow = a.rows;
+    checkLength(colCost.length, numCol, 'colCost');
+    checkLength(colLower.length, numCol, 'colLower');
+    checkLength(colUpper.length, numCol, 'colUpper');
+    checkLength(rowLower.length, numRow, 'rowLower');
+    checkLength(rowUpper.length, numRow, 'rowUpper');
+    if (integrality != null) {
+      checkLength(integrality.length, numCol, 'integrality');
+    }
+
+    using((arena) {
+      final colCostPtr = copyDoubleList(arena, colCost);
+      final colLowerPtr = copyDoubleList(arena, colLower);
+      final colUpperPtr = copyDoubleList(arena, colUpper);
+      final rowLowerPtr = copyDoubleList(arena, rowLower);
+      final rowUpperPtr = copyDoubleList(arena, rowUpper);
+      final aStartPtr = copyIntList(arena, a.start);
+      final aIndexPtr = copyIntList(arena, a.index);
+      final aValuePtr = copyDoubleList(arena, a.value);
+
+      if (integrality == null) {
+        checkStatus(
+          Highs_passLp(
+            p,
+            numCol,
+            numRow,
+            a.nnz,
+            a.format.value,
+            sense.value,
+            offset,
+            colCostPtr,
+            colLowerPtr,
+            colUpperPtr,
+            rowLowerPtr,
+            rowUpperPtr,
+            aStartPtr,
+            aIndexPtr,
+            aValuePtr,
+          ),
+          'Highs_passLp',
+        );
+      } else {
+        final integralityPtr = copyIntList(arena, [
+          for (final v in integrality) v.value,
+        ]);
+        checkStatus(
+          Highs_passMip(
+            p,
+            numCol,
+            numRow,
+            a.nnz,
+            a.format.value,
+            sense.value,
+            offset,
+            colCostPtr,
+            colLowerPtr,
+            colUpperPtr,
+            rowLowerPtr,
+            rowUpperPtr,
+            aStartPtr,
+            aIndexPtr,
+            aValuePtr,
+            integralityPtr,
+          ),
+          'Highs_passMip',
+        );
+      }
+    });
+  }
+
+  /// Passes a linear program (LP) to HiGHS.
+  void passLp({
+    required List<double> colCost,
+    required List<double> colLower,
+    required List<double> colUpper,
+    required List<double> rowLower,
+    required List<double> rowUpper,
+    required Matrix a,
+    HighsObjSense sense = HighsObjSense.minimize,
+    double offset = 0.0,
+  }) => _passModel(
+    colCost: colCost,
+    colLower: colLower,
+    colUpper: colUpper,
+    rowLower: rowLower,
+    rowUpper: rowUpper,
+    a: a,
+    sense: sense,
+    offset: offset,
+  );
+
+  /// Passes a mixed-integer linear program (MIP) to HiGHS.
+  void passMip({
+    required List<double> colCost,
+    required List<double> colLower,
+    required List<double> colUpper,
+    required List<double> rowLower,
+    required List<double> rowUpper,
+    required Matrix a,
+    required List<HighsVarType> integrality,
+    HighsObjSense sense = HighsObjSense.minimize,
+    double offset = 0.0,
+  }) => _passModel(
+    colCost: colCost,
+    colLower: colLower,
+    colUpper: colUpper,
+    rowLower: rowLower,
+    rowUpper: rowUpper,
+    a: a,
+    integrality: integrality,
+    sense: sense,
+    offset: offset,
+  );
+
+  /// Optimizes the incumbent model and returns its [HighsModelStatus].
+  HighsModelStatus run() {
+    checkStatus(Highs_run(pointer), 'Highs_run');
+    return modelStatus;
+  }
+
+  /// The optimization status of the incumbent model.
+  HighsModelStatus get modelStatus =>
+      HighsModelStatus.fromValue(Highs_getModelStatus(pointer));
+
+  /// The objective value of the incumbent solution.
+  double get objectiveValue => Highs_getObjectiveValue(pointer);
+
+  /// The primal and dual solution vectors for the incumbent model.
+  HighsSolution get solution {
+    final p = pointer;
+    final nCol = Highs_getNumCol(p);
+    final nRow = Highs_getNumRow(p);
+    return using((arena) {
+      ffi.Pointer<ffi.Double> alloc(int n) =>
+          n > 0 ? arena<ffi.Double>(n) : ffi.nullptr;
+      Float64List copy(ffi.Pointer<ffi.Double> ptr, int n) =>
+          n > 0 ? Float64List.fromList(ptr.asTypedList(n)) : Float64List(0);
+
+      final colValuePtr = alloc(nCol);
+      final colDualPtr = alloc(nCol);
+      final rowValuePtr = alloc(nRow);
+      final rowDualPtr = alloc(nRow);
+      checkStatus(
+        Highs_getSolution(p, colValuePtr, colDualPtr, rowValuePtr, rowDualPtr),
+        'Highs_getSolution',
+      );
+      return HighsSolution(
+        colValue: copy(colValuePtr, nCol),
+        colDual: copy(colDualPtr, nCol),
+        rowValue: copy(rowValuePtr, nRow),
+        rowDual: copy(rowDualPtr, nRow),
+      );
+    });
+  }
+
+  /// Gets an int-valued info item (e.g. `'simplex_iteration_count'`).
+  int getIntInfo(String info) {
+    final p = pointer;
+    return using((arena) {
+      final infoPtr = info.toNativeUtf8(allocator: arena).cast<ffi.Char>();
+      final valuePtr = arena<HighsInt>();
+      checkStatus(
+        Highs_getIntInfoValue(p, infoPtr, valuePtr),
+        'Highs_getIntInfoValue',
+      );
+      return valuePtr.value;
+    });
+  }
+
+  /// Gets a double-valued info item (e.g. `'mip_gap'`).
+  double getDoubleInfo(String info) {
+    final p = pointer;
+    return using((arena) {
+      final infoPtr = info.toNativeUtf8(allocator: arena).cast<ffi.Char>();
+      final valuePtr = arena<ffi.Double>();
+      checkStatus(
+        Highs_getDoubleInfoValue(p, infoPtr, valuePtr),
+        'Highs_getDoubleInfoValue',
+      );
+      return valuePtr.value;
+    });
+  }
+
+  /// Gets an int64-valued info item (e.g. `'mip_node_count'`).
+  int getInt64Info(String info) {
+    final p = pointer;
+    return using((arena) {
+      final infoPtr = info.toNativeUtf8(allocator: arena).cast<ffi.Char>();
+      final valuePtr = arena<ffi.Int64>();
+      checkStatus(
+        Highs_getInt64InfoValue(p, infoPtr, valuePtr),
+        'Highs_getInt64InfoValue',
+      );
+      return valuePtr.value;
+    });
   }
 
   /// Releases native HiGHS resources.
