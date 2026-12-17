@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import 'dart:io';
+
 import 'package:code_assets/code_assets.dart';
 import 'package:highs/src/hook_helpers/cmake_build.dart';
 import 'package:hooks/hooks.dart';
@@ -20,7 +22,28 @@ void main(List<String> args) async {
   await build(args, (input, output) async {
     if (!input.config.buildCodeAssets) return;
 
-    print('highs: Building locally with CMake');
-    await runBuild(input, output);
+    final localBuild = input.userDefines['local_build'] as bool? ?? false;
+    final targetOS = input.config.code.targetOS;
+    final targetArchitecture = input.config.code.targetArchitecture;
+    final iOSSdk = targetOS == OS.iOS ? input.config.code.iOS.targetSdk : null;
+    final fileName = targetFileName(targetOS, targetArchitecture, iOSSdk);
+    final assetUri = input.packageRoot.resolve('prebuilt/$fileName');
+    final assetFile = File.fromUri(assetUri);
+
+    if (localBuild || !assetFile.existsSync()) {
+      print('highs: Building from source with CMake (local_build=$localBuild)');
+      await runBuild(input, output);
+    } else {
+      print('highs: Using prebuilt asset ${assetUri.toFilePath()}');
+      output.dependencies.add(assetUri);
+      output.assets.code.add(
+        CodeAsset(
+          package: input.packageName,
+          name: '${input.packageName}.dart',
+          linkMode: DynamicLoadingBundled(),
+          file: assetUri,
+        ),
+      );
+    }
   });
 }
