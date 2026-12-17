@@ -119,6 +119,9 @@ void main() {
       );
       expect(() => highs.getDoubleInfo('mip_gap'), throwsStateError);
       expect(() => highs.getInt64Info('mip_node_count'), throwsStateError);
+      expect(() => highs.info.simplexIterationCount, throwsStateError);
+      expect(() => highs.info.mipGap, throwsStateError);
+      expect(() => highs.info.mipNodeCount, throwsStateError);
     });
 
     group('options', () {
@@ -377,6 +380,18 @@ void main() {
             highs.getIntInfo('primal_solution_status'),
             equals(HighsSolutionStatus.feasible.value),
           );
+
+          final info = highs.info;
+          expect(info.simplexIterationCount, greaterThanOrEqualTo(0));
+          expect(
+            info.primalSolutionStatus,
+            equals(HighsSolutionStatus.feasible.value),
+          );
+          expect(
+            info.dualSolutionStatus,
+            equals(HighsSolutionStatus.feasible.value),
+          );
+          expect(info.objectiveFunctionValue, closeTo(3.0, 1e-6));
         } finally {
           highs.dispose();
         }
@@ -515,6 +530,11 @@ void main() {
 
           expect(highs.getInt64Info('mip_node_count'), greaterThanOrEqualTo(0));
           expect(highs.getDoubleInfo('mip_gap'), closeTo(0.0, 1e-6));
+
+          final info = highs.info;
+          expect(info.mipNodeCount, greaterThanOrEqualTo(0));
+          expect(info.mipGap, closeTo(0.0, 1e-6));
+          expect(info.mipDualBound, closeTo(23.0, 1e-6));
         } finally {
           highs.dispose();
         }

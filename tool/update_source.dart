@@ -14,6 +14,8 @@
 
 import 'dart:io';
 
+import 'package:args/args.dart';
+
 const String highsReleaseUrl =
     'https://github.com/ERGO-Code/HiGHS/archive/refs/tags/v1.16.1.zip';
 
@@ -116,8 +118,7 @@ Future<void> downloadFile(Uri uri, File destination) async {
   }
 }
 
-Future<void> main(List<String> args) async {
-  final packageRoot = File.fromUri(Platform.script).parent.parent;
+Future<void> _downloadSource(Directory packageRoot) async {
   final thirdPartyDir = Directory.fromUri(
     packageRoot.uri.resolve('third_party/'),
   );
@@ -169,5 +170,144 @@ Future<void> main(List<String> args) async {
     if (tempDir.existsSync()) {
       tempDir.deleteSync(recursive: true);
     }
+  }
+}
+
+/// Compiles [cppPath] against the vendored HiGHS headers, runs it, writes its
+/// stdout to [outputPath], and runs `dart format` and `dart analyze`.
+void _generateFromCpp({
+  required Uri packageRoot,
+  required String cppPath,
+  required String outputPath,
+  required String tempPrefix,
+}) {
+  final dumpCpp = File.fromUri(packageRoot.resolve(cppPath));
+  final includeDirs = [
+    Directory.fromUri(packageRoot.resolve('src/')),
+    Directory.fromUri(packageRoot.resolve('third_party/highs/highs/')),
+    Directory.fromUri(packageRoot.resolve('third_party/highs/extern/')),
+  ];
+  final outputFile = File.fromUri(packageRoot.resolve(outputPath));
+
+  final tempDir = Directory.systemTemp.createTempSync(tempPrefix);
+  try {
+    final exeName = Platform.isWindows ? 'dump.exe' : 'dump';
+    final exePath = '${tempDir.path}${Platform.pathSeparator}$exeName';
+    final compiler = _findCompiler();
+    final compileArgs = [
+      '-std=c++11',
+      '-DFFIGEN',
+      for (final dir in includeDirs) '-I${dir.path}',
+      dumpCpp.path,
+      '-o',
+      exePath,
+    ];
+    _runOrThrow(compiler, compileArgs);
+    final generated = _runOrThrow(exePath, const []);
+    outputFile.writeAsStringSync(generated);
+  } finally {
+    tempDir.deleteSync(recursive: true);
+  }
+
+  _runOrThrow(Platform.resolvedExecutable, ['format', outputFile.path]);
+  _runOrThrow(Platform.resolvedExecutable, [
+    'analyze',
+    '--fatal-infos',
+    outputFile.path,
+  ]);
+  stdout.writeln('Generated ${outputFile.path}.');
+}
+
+String _runOrThrow(String executable, List<String> args) {
+  final result = Process.runSync(executable, args);
+  if (result.exitCode != 0) {
+    throw ProcessException(
+      executable,
+      args,
+      '${result.stdout}${result.stderr}',
+      result.exitCode,
+    );
+  }
+  return result.stdout as String;
+}
+
+String _findCompiler() {
+  for (final candidate in const ['c++', 'clang++', 'g++']) {
+    try {
+      final result = Process.runSync(candidate, const ['--version']);
+      if (result.exitCode == 0) return candidate;
+    } on ProcessException {
+      // Try next compiler candidate.
+    }
+  }
+  throw StateError('No C++ compiler found (tried c++, clang++, g++).');
+}
+
+Future<void> main(List<String> args) async {
+  final parser = ArgParser()
+    ..addFlag(
+      'download',
+      negatable: true,
+      defaultsTo: true,
+      help: 'Download and extract HiGHS source into third_party/highs/.',
+    )
+    ..addFlag(
+      'gen-options',
+      negatable: true,
+      defaultsTo: true,
+      help: 'Generate lib/src/options.g.dart.',
+    )
+    ..addFlag(
+      'gen-info',
+      negatable: true,
+      defaultsTo: true,
+      help: 'Generate lib/src/info.g.dart.',
+    )
+    ..addFlag(
+      'help',
+      abbr: 'h',
+      negatable: false,
+      help: 'Print this usage information.',
+    );
+
+  final ArgResults results;
+  try {
+    results = parser.parse(args);
+  } on FormatException catch (e) {
+    stderr.writeln(e.message);
+    stderr.writeln('Usage: dart run tool/update_source.dart [options]');
+    stderr.writeln(parser.usage);
+    exitCode = 64;
+    return;
+  }
+
+  if (results.flag('help')) {
+    stdout.writeln('Usage: dart run tool/update_source.dart [options]');
+    stdout.writeln(parser.usage);
+    return;
+  }
+
+  final packageRoot = File.fromUri(Platform.script).parent.parent;
+
+  if (results.flag('download')) {
+    await _downloadSource(packageRoot);
+  }
+
+  if (results.flag('gen-options')) {
+    _generateFromCpp(
+      packageRoot: packageRoot.uri,
+      cppPath: 'tool/dump_options.cpp',
+      outputPath: 'lib/src/options.g.dart',
+      tempPrefix: 'highs_gen_options_',
+    );
+  }
+
+  if (results.flag('gen-info')) {
+    _generateFromCpp(
+      packageRoot: packageRoot.uri,
+      cppPath: 'tool/dump_info.cpp',
+      outputPath: 'lib/src/info.g.dart',
+      tempPrefix: 'highs_gen_info_',
+    );
   }
 }

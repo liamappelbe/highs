@@ -21,6 +21,7 @@ import 'highs_bindings.g.dart';
 import 'matrix.dart';
 import 'util.dart';
 
+part 'info.g.dart';
 part 'options.g.dart';
 part 'solution.dart';
 
@@ -371,6 +372,9 @@ class Highs implements ffi.Finalizable {
       );
     });
   }
+
+  /// Typed read-only accessors for HiGHS solver info.
+  HighsInfo get info => HighsInfo._(this);
 
   /// Gets an int-valued info item (e.g. `'simplex_iteration_count'`).
   int getIntInfo(String info) {
