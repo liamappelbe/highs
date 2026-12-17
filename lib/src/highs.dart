@@ -19,6 +19,8 @@ import 'package:ffi/ffi.dart';
 import 'highs_bindings.g.dart';
 import 'util.dart';
 
+part 'options.g.dart';
+
 /// High-level wrapper around a native HiGHS optimization instance.
 class Highs implements ffi.Finalizable {
   static final ffi.NativeFinalizer _finalizer = ffi.NativeFinalizer(
@@ -85,6 +87,9 @@ class Highs implements ffi.Finalizable {
   void clearSolver() {
     checkStatus(Highs_clearSolver(pointer), 'Highs_clearSolver');
   }
+
+  /// Typed accessors for HiGHS solver options.
+  HighsOptions get options => HighsOptions._(this);
 
   /// Sets a bool-valued option.
   void setBoolOption(String option, bool value) {

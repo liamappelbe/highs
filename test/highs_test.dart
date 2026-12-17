@@ -79,6 +79,12 @@ void main() {
       expect(() => highs.setStringOption('presolve', 'off'), throwsStateError);
       expect(() => highs.getStringOption('presolve'), throwsStateError);
       expect(() => highs.resetOptions(), throwsStateError);
+      expect(() => highs.options.outputFlag, throwsStateError);
+      expect(() => highs.options.outputFlag = false, throwsStateError);
+      expect(() => highs.options.simplexIterationLimit, throwsStateError);
+      expect(() => highs.options.timeLimit, throwsStateError);
+      expect(() => highs.options.presolve, throwsStateError);
+      expect(() => highs.options.reset(), throwsStateError);
     });
 
     group('options', () {
@@ -190,6 +196,86 @@ void main() {
           );
           expect(
             () => highs.setStringOption('presolve', 'invalid_value'),
+            throwsA(isA<HighsException>()),
+          );
+        } finally {
+          highs.dispose();
+        }
+      });
+
+      test('typed options round-trip bool, int, double, and string', () {
+        final highs = Highs();
+        try {
+          final options = highs.options;
+
+          // Bool option.
+          expect(options.outputFlag, isTrue);
+          options.outputFlag = false;
+          expect(options.outputFlag, isFalse);
+          options.outputFlag = true;
+          expect(options.outputFlag, isTrue);
+
+          // Int option.
+          options.simplexIterationLimit = 1234;
+          expect(options.simplexIterationLimit, equals(1234));
+
+          // Double options.
+          options.timeLimit = 42.5;
+          expect(options.timeLimit, equals(42.5));
+          options.mipRelGap = 0.05;
+          expect(options.mipRelGap, equals(0.05));
+
+          // String option.
+          options.presolve = 'off';
+          expect(options.presolve, equals('off'));
+          options.presolve = 'on';
+          expect(options.presolve, equals('on'));
+        } finally {
+          highs.dispose();
+        }
+      });
+
+      test('options.reset restores modified options to defaults', () {
+        final highs = Highs();
+        try {
+          final options = highs.options;
+          final defaultOutputFlag = options.outputFlag;
+          final defaultIterLimit = options.simplexIterationLimit;
+          final defaultTimeLimit = options.timeLimit;
+          final defaultPresolve = options.presolve;
+
+          options.outputFlag = !defaultOutputFlag;
+          options.simplexIterationLimit = 50;
+          options.timeLimit = 12.5;
+          options.presolve = 'off';
+
+          options.reset();
+
+          expect(options.outputFlag, equals(defaultOutputFlag));
+          expect(options.simplexIterationLimit, equals(defaultIterLimit));
+          expect(options.timeLimit, equals(defaultTimeLimit));
+          expect(options.presolve, equals(defaultPresolve));
+        } finally {
+          highs.dispose();
+        }
+      });
+
+      test('typed options reject invalid values with HighsException', () {
+        final highs = Highs();
+        try {
+          final options = highs.options;
+          options.outputFlag = false;
+
+          expect(
+            () => options.simplexIterationLimit = -1,
+            throwsA(isA<HighsException>()),
+          );
+          expect(
+            () => options.timeLimit = -1.0,
+            throwsA(isA<HighsException>()),
+          );
+          expect(
+            () => options.presolve = 'invalid',
             throwsA(isA<HighsException>()),
           );
         } finally {
