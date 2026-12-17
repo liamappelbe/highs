@@ -86,6 +86,116 @@ class Highs implements ffi.Finalizable {
     checkStatus(Highs_clearSolver(pointer), 'Highs_clearSolver');
   }
 
+  /// Sets a bool-valued option.
+  void setBoolOption(String option, bool value) {
+    final p = pointer;
+    using((arena) {
+      final optionPtr = option.toNativeUtf8(allocator: arena).cast<ffi.Char>();
+      checkStatus(
+        Highs_setBoolOptionValue(p, optionPtr, value ? 1 : 0),
+        'Highs_setBoolOptionValue',
+      );
+    });
+  }
+
+  /// Gets the current value of a bool-valued option.
+  bool getBoolOption(String option) {
+    final p = pointer;
+    return using((arena) {
+      final optionPtr = option.toNativeUtf8(allocator: arena).cast<ffi.Char>();
+      final valuePtr = arena<HighsInt>();
+      checkStatus(
+        Highs_getBoolOptionValue(p, optionPtr, valuePtr),
+        'Highs_getBoolOptionValue',
+      );
+      return valuePtr.value != 0;
+    });
+  }
+
+  /// Sets an int-valued option.
+  void setIntOption(String option, int value) {
+    final p = pointer;
+    using((arena) {
+      final optionPtr = option.toNativeUtf8(allocator: arena).cast<ffi.Char>();
+      checkStatus(
+        Highs_setIntOptionValue(p, optionPtr, value),
+        'Highs_setIntOptionValue',
+      );
+    });
+  }
+
+  /// Gets the current value of an int-valued option.
+  int getIntOption(String option) {
+    final p = pointer;
+    return using((arena) {
+      final optionPtr = option.toNativeUtf8(allocator: arena).cast<ffi.Char>();
+      final valuePtr = arena<HighsInt>();
+      checkStatus(
+        Highs_getIntOptionValue(p, optionPtr, valuePtr),
+        'Highs_getIntOptionValue',
+      );
+      return valuePtr.value;
+    });
+  }
+
+  /// Sets a double-valued option.
+  void setDoubleOption(String option, double value) {
+    final p = pointer;
+    using((arena) {
+      final optionPtr = option.toNativeUtf8(allocator: arena).cast<ffi.Char>();
+      checkStatus(
+        Highs_setDoubleOptionValue(p, optionPtr, value),
+        'Highs_setDoubleOptionValue',
+      );
+    });
+  }
+
+  /// Gets the current value of a double-valued option.
+  double getDoubleOption(String option) {
+    final p = pointer;
+    return using((arena) {
+      final optionPtr = option.toNativeUtf8(allocator: arena).cast<ffi.Char>();
+      final valuePtr = arena<ffi.Double>();
+      checkStatus(
+        Highs_getDoubleOptionValue(p, optionPtr, valuePtr),
+        'Highs_getDoubleOptionValue',
+      );
+      return valuePtr.value;
+    });
+  }
+
+  /// Sets a string-valued option.
+  void setStringOption(String option, String value) {
+    final p = pointer;
+    using((arena) {
+      final optionPtr = option.toNativeUtf8(allocator: arena).cast<ffi.Char>();
+      final valuePtr = value.toNativeUtf8(allocator: arena).cast<ffi.Char>();
+      checkStatus(
+        Highs_setStringOptionValue(p, optionPtr, valuePtr),
+        'Highs_setStringOptionValue',
+      );
+    });
+  }
+
+  /// Gets the current value of a string-valued option.
+  String getStringOption(String option) {
+    final p = pointer;
+    return using((arena) {
+      final optionPtr = option.toNativeUtf8(allocator: arena).cast<ffi.Char>();
+      final valuePtr = arena<ffi.Char>(kHighsMaximumStringLength);
+      checkStatus(
+        Highs_getStringOptionValue(p, optionPtr, valuePtr),
+        'Highs_getStringOptionValue',
+      );
+      return valuePtr.cast<Utf8>().toDartString();
+    });
+  }
+
+  /// Resets all options to their default values.
+  void resetOptions() {
+    checkStatus(Highs_resetOptions(pointer), 'Highs_resetOptions');
+  }
+
   /// Releases native HiGHS resources.
   ///
   /// Safe to call multiple times.
