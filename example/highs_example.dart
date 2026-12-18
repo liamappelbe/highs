@@ -1,0 +1,123 @@
+// Copyright 2026 The Dart package:highs authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import 'package:highs/highs.dart';
+
+void main() {
+  print('HiGHS version: ${Highs.version}');
+  print('');
+
+  _solveLp();
+  print('');
+  _solveMip();
+}
+
+void _solveLp() {
+  // Minimize:
+  //   x_0 + x_1 + 3
+  //
+  // Subject to:
+  //        x_1 <= 7
+  //   5 <= x_0 + 2 x_1 <= 15
+  //   6 <= 3 x_0 + 2 x_1
+  //   0 <= x_0 <= 4, 1 <= x_1
+  //
+  // Optimal solution:
+  //   x* = [0.5, 2.25], obj* = 5.75
+  final highs = Highs();
+  try {
+    highs.options.outputFlag = false;
+    final inf = highs.infinity;
+
+    highs.passLp(
+      colCost: [1.0, 1.0],
+      colLower: [0.0, 1.0],
+      colUpper: [4.0, inf],
+      rowLower: [-inf, 5.0, 6.0],
+      rowUpper: [7.0, 15.0, inf],
+      a: Matrix.fromDense([
+        [0.0, 1.0],
+        [1.0, 2.0],
+        [3.0, 2.0],
+      ]),
+      sense: HighsObjSense.minimize,
+      offset: 3.0,
+    );
+
+    final status = highs.run();
+    final solution = highs.solution;
+
+    print('LP status: $status');
+    print('Objective value: ${highs.objectiveValue.toStringAsFixed(4)}');
+    print('Simplex iterations: ${highs.info.simplexIterationCount}');
+    print('Primal solution:');
+    for (var i = 0; i < solution.colValue.length; i++) {
+      print('  x[$i] = ${solution.colValue[i].toStringAsFixed(4)}');
+    }
+    print('Row duals:');
+    for (var i = 0; i < solution.rowDual.length; i++) {
+      print('  y[$i] = ${solution.rowDual[i].toStringAsFixed(4)}');
+    }
+  } finally {
+    highs.dispose();
+  }
+}
+
+void _solveMip() {
+  // Maximize:
+  //   5 x_0 + 4 x_1
+  //
+  // Subject to:
+  //   x_0 + x_1 <= 5
+  //   10 x_0 + 6 x_1 <= 45
+  //   x_0, x_1 >= 0, integer
+  //
+  // Optimal solution:
+  //   x* = [3, 2], obj* = 23
+  final highs = Highs();
+  try {
+    highs.options.outputFlag = false;
+    final inf = highs.infinity;
+
+    highs.passMip(
+      colCost: [5.0, 4.0],
+      colLower: [0.0, 0.0],
+      colUpper: [inf, inf],
+      rowLower: [-inf, -inf],
+      rowUpper: [5.0, 45.0],
+      a: Matrix.fromTriplets(2, 2, [
+        (0, 0, 1.0),
+        (0, 1, 1.0),
+        (1, 0, 10.0),
+        (1, 1, 6.0),
+      ]),
+      integrality: [HighsVarType.integer, HighsVarType.integer],
+      sense: HighsObjSense.maximize,
+    );
+
+    final status = highs.run();
+    final solution = highs.solution;
+
+    print('MIP status: $status');
+    print('Objective value: ${highs.objectiveValue.toStringAsFixed(4)}');
+    print('MIP node count: ${highs.info.mipNodeCount}');
+    print('MIP gap: ${highs.info.mipGap.toStringAsFixed(4)}');
+    print('Primal solution:');
+    for (var i = 0; i < solution.colValue.length; i++) {
+      print('  x[$i] = ${solution.colValue[i].toStringAsFixed(4)}');
+    }
+  } finally {
+    highs.dispose();
+  }
+}
