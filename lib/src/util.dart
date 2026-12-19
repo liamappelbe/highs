@@ -128,25 +128,33 @@ enum ModelStatus implements _NativeEnum {
       _enumFromValue(values, value, 'ModelStatus');
 }
 
-enum ObjectiveSense {
+enum ObjectiveSense implements _NativeEnum {
   minimize(kHighsObjSenseMinimize),
   maximize(kHighsObjSenseMaximize);
 
+  @override
   final int value;
 
   const ObjectiveSense(this.value);
+
+  static ObjectiveSense fromValue(int value) =>
+      _enumFromValue(values, value, 'ObjectiveSense');
 }
 
-enum VariableType {
+enum VariableType implements _NativeEnum {
   continuous(kHighsVarTypeContinuous),
   integer(kHighsVarTypeInteger),
   semiContinuous(kHighsVarTypeSemiContinuous),
   semiInteger(kHighsVarTypeSemiInteger),
   implicitInteger(kHighsVarTypeImplicitInteger);
 
+  @override
   final int value;
 
   const VariableType(this.value);
+
+  static VariableType fromValue(int value) =>
+      _enumFromValue(values, value, 'VariableType');
 }
 
 enum MatrixFormat {
@@ -292,6 +300,30 @@ copyOptionalMatrix(Arena arena, Matrix? a) {
   );
 }
 
+/// Throws a [RangeError] if [index] is outside `[0, dim)`.
+void checkIndex(int index, int dim, String name) {
+  if (index < 0 || index >= dim) {
+    throw RangeError.value(index, name, 'Index out of bounds [0, $dim).');
+  }
+}
+
+/// Validates that all entries in [indices] lie in `[0, dim)` and no index
+/// appears more than once.
+void checkIndexSet(List<int> indices, int dim, String name) {
+  final seen = <int>{};
+  for (var i = 0; i < indices.length; i++) {
+    final idx = indices[i];
+    checkIndex(idx, dim, '$name[$i]');
+    if (!seen.add(idx)) {
+      throw ArgumentError.value(
+        idx,
+        '$name[$i]',
+        'Duplicate index $idx in $name.',
+      );
+    }
+  }
+}
+
 /// Validates sparse entry [indices] and [values] against dimension [dim],
 /// copies them into an [Arena], and invokes [fn].
 void withSparseEntry(
@@ -307,26 +339,59 @@ void withSparseEntry(
 ) {
   final nnz = indices.length;
   checkLength(values.length, nnz, 'values');
-  checkInt32(nnz, 'indices.length');
+  checkIndexSet(indices, dim, 'indices');
   checkFiniteList(values, 'values');
-  final seen = <int>{};
-  for (var i = 0; i < nnz; i++) {
-    final idx = indices[i];
-    if (idx < 0 || idx >= dim) {
-      throw RangeError('Index $idx at indices[$i] out of bounds [0, $dim).');
-    }
-    if (!seen.add(idx)) {
-      throw ArgumentError.value(
-        idx,
-        'indices[$i]',
-        'Duplicate index $idx in indices.',
-      );
-    }
-  }
   using((arena) {
     final indexPtr = copyIntList(arena, indices);
     final valuePtr = copyDoubleList(arena, values);
     fn(nnz, indexPtr, valuePtr);
+  });
+}
+
+/// Validates a set of [indices] in `[0, dim)`, copies it into an [Arena]
+/// (optionally sorting a copy in ascending order when [sort] is true), and
+/// invokes [fn] when non-empty.
+void withIndexSet(
+  List<int> indices,
+  int dim,
+  String name,
+  void Function(Arena arena, int count, ffi.Pointer<HighsInt> setPtr) fn, {
+  bool sort = false,
+}) {
+  checkIndexSet(indices, dim, name);
+  if (indices.isEmpty) return;
+  final effective = sort ? (List<int>.of(indices)..sort()) : indices;
+  using((arena) {
+    final setPtr = copyIntList(arena, effective);
+    fn(arena, effective.length, setPtr);
+  });
+}
+
+/// Validates a set of [indices] in `[0, dim)` and matching [lower]/[upper]
+/// bound lists, copies them into an [Arena], and invokes [fn] when non-empty.
+void withIndexSetBounds({
+  required List<int> indices,
+  required String indicesName,
+  required int dim,
+  required List<double> lower,
+  required List<double> upper,
+  required void Function(
+    int count,
+    ffi.Pointer<HighsInt> setPtr,
+    ffi.Pointer<ffi.Double> lowerPtr,
+    ffi.Pointer<ffi.Double> upperPtr,
+  )
+  fn,
+}) {
+  final count = indices.length;
+  checkLength(lower.length, count, 'lower');
+  checkLength(upper.length, count, 'upper');
+  checkNoNaN(lower, 'lower');
+  checkNoNaN(upper, 'upper');
+  withIndexSet(indices, dim, indicesName, (arena, count, setPtr) {
+    final lowerPtr = copyDoubleList(arena, lower);
+    final upperPtr = copyDoubleList(arena, upper);
+    fn(count, setPtr, lowerPtr, upperPtr);
   });
 }
 

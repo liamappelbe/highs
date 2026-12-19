@@ -132,6 +132,22 @@ void main() {
       );
     });
 
+    test('ObjectiveSense round-trips and rejects invalid values', () {
+      _expectEnumRoundTrip(
+        ObjectiveSense.values,
+        (e) => e.value,
+        ObjectiveSense.fromValue,
+      );
+    });
+
+    test('VariableType round-trips and rejects invalid values', () {
+      _expectEnumRoundTrip(
+        VariableType.values,
+        (e) => e.value,
+        VariableType.fromValue,
+      );
+    });
+
     test('SolutionStatus round-trips and rejects invalid values', () {
       _expectEnumRoundTrip(
         SolutionStatus.values,
@@ -367,6 +383,39 @@ void main() {
     });
   });
 
+  group('checkIndex and checkIndexSet', () {
+    test('checkIndex accepts indices in [0, dim) and rejects out of range', () {
+      expect(() => checkIndex(0, 1, 'col'), returnsNormally);
+      expect(() => checkIndex(2, 3, 'col'), returnsNormally);
+      expect(
+        () => checkIndex(0, 0, 'col'),
+        throwsA(
+          isA<RangeError>()
+              .having((e) => e.invalidValue, 'invalidValue', 0)
+              .having((e) => e.name, 'name', 'col'),
+        ),
+      );
+      expect(() => checkIndex(-1, 3, 'col'), throwsRangeError);
+      expect(() => checkIndex(3, 3, 'col'), throwsRangeError);
+      expect(() => checkIndex(0x80000000, 3, 'col'), throwsRangeError);
+    });
+
+    test('checkIndexSet accepts empty and distinct in-range sets', () {
+      expect(() => checkIndexSet(const [], 0, 'cols'), returnsNormally);
+      expect(() => checkIndexSet([2, 0, 1], 3, 'cols'), returnsNormally);
+    });
+
+    test('checkIndexSet rejects out-of-range and duplicate indices', () {
+      expect(() => checkIndexSet([0], 0, 'cols'), throwsRangeError);
+      expect(() => checkIndexSet([-1], 3, 'cols'), throwsRangeError);
+      expect(() => checkIndexSet([3], 3, 'cols'), throwsRangeError);
+      expect(
+        () => checkIndexSet([1, 0, 1], 3, 'cols'),
+        throwsA(isA<ArgumentError>().having((e) => e.name, 'name', 'cols[2]')),
+      );
+    });
+  });
+
   group('withSparseEntry', () {
     test('copies valid sparse entries and invokes callback', () {
       var called = false;
@@ -406,6 +455,114 @@ void main() {
         );
       },
     );
+  });
+
+  group('withIndexSet', () {
+    test('skips empty set and preserves order when sort is false', () {
+      var called = false;
+      withIndexSet(const [], 0, 'cols', (_, _, _) => called = true);
+      expect(called, isFalse);
+
+      final input = [2, 0, 1];
+      withIndexSet(input, 3, 'cols', (_, count, setPtr) {
+        called = true;
+        expect(count, equals(3));
+        expect(setPtr[0], equals(2));
+        expect(setPtr[1], equals(0));
+        expect(setPtr[2], equals(1));
+      });
+      expect(called, isTrue);
+      expect(input, equals([2, 0, 1]));
+    });
+
+    test('passes sorted copy without mutating input when sort is true', () {
+      var called = false;
+      withIndexSet(const [], 0, 'rows', (_, _, _) => called = true, sort: true);
+      expect(called, isFalse);
+
+      final input = [2, 0, 1];
+      withIndexSet(input, 3, 'rows', (_, count, setPtr) {
+        called = true;
+        expect(count, equals(3));
+        expect(setPtr[0], equals(0));
+        expect(setPtr[1], equals(1));
+        expect(setPtr[2], equals(2));
+      }, sort: true);
+      expect(called, isTrue);
+      expect(input, equals([2, 0, 1]));
+    });
+
+    test('rejects out-of-range and duplicate indices', () {
+      expect(
+        () => withIndexSet([-1], 2, 'rows', (_, _, _) {}, sort: true),
+        throwsRangeError,
+      );
+      expect(
+        () => withIndexSet([1, 1], 2, 'rows', (_, _, _) {}),
+        throwsArgumentError,
+      );
+    });
+  });
+
+  group('withIndexSetBounds', () {
+    test('skips callback on empty set and copies non-empty sets', () {
+      var called = false;
+      withIndexSetBounds(
+        indices: const [],
+        indicesName: 'cols',
+        dim: 0,
+        lower: const [],
+        upper: const [],
+        fn: (_, _, _, _) => called = true,
+      );
+      expect(called, isFalse);
+
+      withIndexSetBounds(
+        indices: [2, 0],
+        indicesName: 'cols',
+        dim: 3,
+        lower: [-double.infinity, 1.0],
+        upper: [5.0, double.infinity],
+        fn: (count, setPtr, lowerPtr, upperPtr) {
+          called = true;
+          expect(count, equals(2));
+          expect(setPtr[0], equals(2));
+          expect(setPtr[1], equals(0));
+          expect(lowerPtr[0], equals(-double.infinity));
+          expect(lowerPtr[1], equals(1.0));
+          expect(upperPtr[0], equals(5.0));
+          expect(upperPtr[1], equals(double.infinity));
+        },
+      );
+      expect(called, isTrue);
+    });
+
+    test('rejects invalid indices, length mismatch, and NaN bounds', () {
+      void expectBad(
+        List<int> indices,
+        List<double> lower,
+        List<double> upper,
+        Matcher matcher,
+      ) {
+        expect(
+          () => withIndexSetBounds(
+            indices: indices,
+            indicesName: 'cols',
+            dim: 3,
+            lower: lower,
+            upper: upper,
+            fn: (_, _, _, _) {},
+          ),
+          matcher,
+        );
+      }
+
+      expectBad([3], [0.0], [1.0], throwsRangeError);
+      expectBad([0, 0], [0.0, 0.0], [1.0, 1.0], throwsArgumentError);
+      expectBad([0, 1], [0.0], [1.0, 1.0], throwsArgumentError);
+      expectBad(const [], [0.0], const [], throwsArgumentError);
+      expectBad([0], [0.0], [double.nan], throwsArgumentError);
+    });
   });
 
   group('withBatchBoundsAndMatrix', () {

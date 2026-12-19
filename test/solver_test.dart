@@ -1,0 +1,1710 @@
+// Copyright 2026 The Dart package:highs authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import 'dart:ffi' as ffi;
+
+import 'package:highs/highs.dart';
+import 'package:test/test.dart';
+
+Solver _createSolver({bool silent = false}) {
+  final solver = Solver();
+  addTearDown(solver.dispose);
+  if (silent) {
+    solver.options.outputFlag = false;
+  }
+  return solver;
+}
+
+void _expectOptimal(
+  Solver highs,
+  double expectedObj,
+  List<double> expectedColValue,
+) {
+  expect(highs.run(), equals(ModelStatus.optimal));
+  expect(highs.objectiveValue, closeTo(expectedObj, 1e-6));
+  final sol = highs.solution;
+  expect(sol.colValue, hasLength(expectedColValue.length));
+  for (var i = 0; i < expectedColValue.length; i++) {
+    expect(sol.colValue[i], closeTo(expectedColValue[i], 1e-6));
+  }
+}
+
+void main() {
+  group('Solver', () {
+    test('version returns expected HiGHS version', () {
+      expect(Solver.version, equals('1.16.1'));
+    });
+
+    test('lifecycle and initial state', () {
+      final highs = Solver();
+      try {
+        expect(highs.isDisposed, isFalse);
+        expect(highs.pointer, isNot(equals(ffi.nullptr)));
+        expect(highs.infinity, equals(double.infinity));
+        expect(highs.infinity, greaterThan(0));
+        expect(highs.runTime, greaterThanOrEqualTo(0));
+        expect(highs.numCol, equals(0));
+        expect(highs.numRow, equals(0));
+        expect(highs.numNz, equals(0));
+        expect(highs.modelStatus, equals(ModelStatus.notSet));
+        expect(highs.info.primalSolutionStatus, equals(SolutionStatus.none));
+        expect(highs.info.dualSolutionStatus, equals(SolutionStatus.none));
+
+        highs.clear();
+        highs.clearModel();
+        highs.clearSolver();
+      } finally {
+        highs.dispose();
+      }
+      expect(highs.isDisposed, isTrue);
+    });
+
+    test('dispose is idempotent and prevents use after free', () {
+      final highs = Solver();
+      expect(highs.isDisposed, isFalse);
+
+      highs.dispose();
+      expect(highs.isDisposed, isTrue);
+
+      // Safe to dispose multiple times.
+      highs.dispose();
+      expect(highs.isDisposed, isTrue);
+
+      expect(() => highs.pointer, throwsStateError);
+      expect(() => highs.clear(), throwsStateError);
+      expect(() => highs.clearModel(), throwsStateError);
+      expect(() => highs.clearSolver(), throwsStateError);
+      expect(() => highs.infinity, throwsStateError);
+      expect(() => highs.runTime, throwsStateError);
+      expect(() => highs.numCol, throwsStateError);
+      expect(() => highs.numRow, throwsStateError);
+      expect(() => highs.numNz, throwsStateError);
+      expect(() => highs.options.outputFlag, throwsStateError);
+      expect(() => highs.options.outputFlag = false, throwsStateError);
+      expect(() => highs.options.simplexIterationLimit, throwsStateError);
+      expect(() => highs.options.simplexIterationLimit = 100, throwsStateError);
+      expect(() => highs.options.timeLimit, throwsStateError);
+      expect(() => highs.options.timeLimit = 10.0, throwsStateError);
+      expect(() => highs.options.presolve, throwsStateError);
+      expect(() => highs.options.presolve = 'off', throwsStateError);
+      expect(() => highs.options.advanced.timelessLog, throwsStateError);
+      expect(() => highs.options.advanced.timelessLog = true, throwsStateError);
+      expect(() => highs.options.advanced.highsDebugLevel, throwsStateError);
+      expect(
+        () => highs.options.advanced.highsDebugLevel = 1,
+        throwsStateError,
+      );
+      expect(() => highs.options.advanced.logGithash, throwsStateError);
+      expect(() => highs.options.advanced.logGithash = false, throwsStateError);
+      expect(() => highs.options.reset(), throwsStateError);
+      final emptyMatrix = Matrix.zeros(0, 0);
+      expect(
+        () => highs.passLp(
+          colCost: const [],
+          colLower: const [],
+          colUpper: const [],
+          rowLower: const [],
+          rowUpper: const [],
+          a: emptyMatrix,
+        ),
+        throwsStateError,
+      );
+      expect(
+        () => highs.passMip(
+          colCost: const [],
+          colLower: const [],
+          colUpper: const [],
+          rowLower: const [],
+          rowUpper: const [],
+          a: emptyMatrix,
+          integrality: const [],
+        ),
+        throwsStateError,
+      );
+      expect(() => highs.addVar(lower: 0.0, upper: 1.0), throwsStateError);
+      expect(
+        () => highs.addVars(lower: const [], upper: const []),
+        throwsStateError,
+      );
+      expect(
+        () => highs.addCol(cost: 0.0, lower: 0.0, upper: 1.0),
+        throwsStateError,
+      );
+      expect(
+        () => highs.addCols(cost: const [], lower: const [], upper: const []),
+        throwsStateError,
+      );
+      expect(() => highs.addRow(lower: 0.0, upper: 1.0), throwsStateError);
+      expect(
+        () => highs.addRows(lower: const [], upper: const []),
+        throwsStateError,
+      );
+      expect(() => highs.objectiveSense, throwsStateError);
+      expect(
+        () => highs.objectiveSense = ObjectiveSense.maximize,
+        throwsStateError,
+      );
+      expect(() => highs.objectiveOffset, throwsStateError);
+      expect(() => highs.objectiveOffset = 1.0, throwsStateError);
+      expect(() => highs.getColIntegrality(0), throwsStateError);
+      expect(
+        () => highs.changeColIntegrality(0, VariableType.integer),
+        throwsStateError,
+      );
+      expect(
+        () =>
+            highs.changeColsIntegrality(cols: const [], integrality: const []),
+        throwsStateError,
+      );
+      expect(() => highs.clearIntegrality(), throwsStateError);
+      expect(() => highs.changeColCost(0, 1.0), throwsStateError);
+      expect(
+        () => highs.changeColsCost(cols: const [], cost: const []),
+        throwsStateError,
+      );
+      expect(
+        () => highs.changeColBounds(0, lower: 0.0, upper: 1.0),
+        throwsStateError,
+      );
+      expect(
+        () => highs.changeColsBounds(
+          cols: const [],
+          lower: const [],
+          upper: const [],
+        ),
+        throwsStateError,
+      );
+      expect(
+        () => highs.changeRowBounds(0, lower: 0.0, upper: 1.0),
+        throwsStateError,
+      );
+      expect(
+        () => highs.changeRowsBounds(
+          rows: const [],
+          lower: const [],
+          upper: const [],
+        ),
+        throwsStateError,
+      );
+      expect(() => highs.changeCoeff(0, 0, 1.0), throwsStateError);
+      expect(() => highs.deleteCols(const []), throwsStateError);
+      expect(() => highs.deleteRows(const []), throwsStateError);
+      expect(() => highs.run(), throwsStateError);
+      expect(() => highs.modelStatus, throwsStateError);
+      expect(() => highs.objectiveValue, throwsStateError);
+      expect(() => highs.solution, throwsStateError);
+      expect(() => highs.info.simplexIterationCount, throwsStateError);
+      expect(() => highs.info.mipGap, throwsStateError);
+      expect(() => highs.info.mipNodeCount, throwsStateError);
+    });
+
+    group('options', () {
+      test('round-trips bool, int, double, and string options', () {
+        final highs = _createSolver();
+        final options = highs.options;
+
+        // Bool option.
+        expect(options.outputFlag, isTrue);
+        options.outputFlag = false;
+        expect(options.outputFlag, isFalse);
+        options.outputFlag = true;
+        expect(options.outputFlag, isTrue);
+
+        // Int option.
+        options.simplexIterationLimit = 1234;
+        expect(options.simplexIterationLimit, equals(1234));
+
+        // Double options.
+        options.timeLimit = 42.5;
+        expect(options.timeLimit, equals(42.5));
+        options.mipRelGap = 0.05;
+        expect(options.mipRelGap, equals(0.05));
+
+        // String option.
+        options.presolve = 'off';
+        expect(options.presolve, equals('off'));
+        options.presolve = 'on';
+        expect(options.presolve, equals('on'));
+      });
+
+      test('round-trips advanced options before and after '
+          'num_user_settable_options_', () {
+        final highs = _createSolver(silent: true);
+        final advanced = highs.options.advanced;
+
+        // Before num_user_settable_options_ (bool, int, double, string).
+        expect(advanced.timelessLog, isFalse);
+        advanced.timelessLog = true;
+        expect(advanced.timelessLog, isTrue);
+
+        expect(advanced.highsDebugLevel, equals(0));
+        advanced.highsDebugLevel = 2;
+        expect(advanced.highsDebugLevel, equals(2));
+
+        advanced.icrashStartingWeight = 0.05;
+        expect(advanced.icrashStartingWeight, equals(0.05));
+
+        advanced.icrashStrategy = 'penalty';
+        expect(advanced.icrashStrategy, equals('penalty'));
+
+        // After num_user_settable_options_ (bool, int, double).
+        expect(advanced.logGithash, isTrue);
+        advanced.logGithash = false;
+        expect(advanced.logGithash, isFalse);
+
+        expect(advanced.logDevLevel, equals(0));
+        advanced.logDevLevel = 1;
+        expect(advanced.logDevLevel, equals(1));
+
+        advanced.centringRatioTolerance = 250.0;
+        expect(advanced.centringRatioTolerance, equals(250.0));
+
+        // Validation still applies to advanced options.
+        expect(
+          () => advanced.highsDebugLevel = -1,
+          throwsA(isA<HighsException>()),
+        );
+      });
+
+      test(
+        'reset restores modified standard and advanced options to defaults',
+        () {
+          final highs = _createSolver();
+          final options = highs.options;
+          final advanced = options.advanced;
+          final defaultOutputFlag = options.outputFlag;
+          final defaultIterLimit = options.simplexIterationLimit;
+          final defaultTimeLimit = options.timeLimit;
+          final defaultPresolve = options.presolve;
+          final defaultTimelessLog = advanced.timelessLog;
+          final defaultDebugLevel = advanced.highsDebugLevel;
+          final defaultLogGithash = advanced.logGithash;
+          final defaultCentringRatio = advanced.centringRatioTolerance;
+
+          options.outputFlag = !defaultOutputFlag;
+          options.simplexIterationLimit = 50;
+          options.timeLimit = 12.5;
+          options.presolve = 'off';
+          advanced.timelessLog = !defaultTimelessLog;
+          advanced.highsDebugLevel = 2;
+          advanced.logGithash = !defaultLogGithash;
+          advanced.centringRatioTolerance = 250.0;
+
+          options.reset();
+
+          expect(options.outputFlag, equals(defaultOutputFlag));
+          expect(options.simplexIterationLimit, equals(defaultIterLimit));
+          expect(options.timeLimit, equals(defaultTimeLimit));
+          expect(options.presolve, equals(defaultPresolve));
+          expect(advanced.timelessLog, equals(defaultTimelessLog));
+          expect(advanced.highsDebugLevel, equals(defaultDebugLevel));
+          expect(advanced.logGithash, equals(defaultLogGithash));
+          expect(advanced.centringRatioTolerance, equals(defaultCentringRatio));
+        },
+      );
+
+      test('rejects invalid values with HighsException', () {
+        final highs = _createSolver(silent: true);
+        final options = highs.options;
+
+        expect(
+          () => options.simplexIterationLimit = -1,
+          throwsA(isA<HighsException>()),
+        );
+        expect(() => options.timeLimit = -1.0, throwsA(isA<HighsException>()));
+        expect(
+          () => options.presolve = 'invalid',
+          throwsA(isA<HighsException>()),
+        );
+      });
+
+      test('validates option safety limits', () {
+        final highs = _createSolver(silent: true);
+        final options = highs.options;
+
+        // 511-byte UTF-8 string option fits; 512-byte exceeds buffer limit.
+        final maxLen = 'a' * (kHighsMaximumStringLength - 1);
+        options.logFile = maxLen;
+        expect(options.logFile, equals(maxLen));
+        expect(() => options.logFile = '${maxLen}a', throwsArgumentError);
+        // Multi-byte UTF-8 exceeding 511 bytes even though length < 511.
+        expect(() => options.logFile = '€' * 171, throwsArgumentError);
+
+        // Embedded NUL in string option value.
+        expect(() => options.logFile = 'foo\u0000bar', throwsArgumentError);
+        expect(() => options.presolve = 'off\u0000junk', throwsArgumentError);
+
+        // 32-bit HighsInt overflow.
+        expect(
+          () => options.simplexIterationLimit = 0x80000000,
+          throwsRangeError,
+        );
+        expect(
+          () => options.simplexIterationLimit = -0x80000001,
+          throwsRangeError,
+        );
+        expect(() => options.simplexIterationLimit = 1 << 32, throwsRangeError);
+        expect(
+          () => options.simplexIterationLimit = -(1 << 32),
+          throwsRangeError,
+        );
+
+        // NaN double option.
+        expect(() => options.timeLimit = double.nan, throwsArgumentError);
+      });
+    });
+
+    group('LP and MIP solving', () {
+      test(
+        'solution throws HighsException before run and after clearSolver',
+        () {
+          final highs = _createSolver(silent: true);
+          expect(() => highs.solution, throwsA(isA<HighsException>()));
+
+          highs.passLp(
+            colCost: [1.0],
+            colLower: [0.0],
+            colUpper: [1.0],
+            rowLower: const [],
+            rowUpper: const [],
+            a: Matrix.zeros(0, 1),
+          );
+          expect(() => highs.solution, throwsA(isA<HighsException>()));
+
+          highs.run();
+          expect(highs.solution.colValue, equals([0.0]));
+
+          highs.clearSolver();
+          expect(() => highs.solution, throwsA(isA<HighsException>()));
+        },
+      );
+
+      test('solves LP minimization with CSC matrix', () {
+        final highs = _createSolver(silent: true);
+
+        // minimize x0 + 2*x1
+        // s.t.     x0 + x1 >= 3
+        //        2*x0 + x1 >= 4
+        //          x0 >= 0, x1 >= 0
+        final a = Matrix.fromDense([
+          [1.0, 1.0],
+          [2.0, 1.0],
+        ], format: MatrixFormat.colwise);
+
+        highs.passLp(
+          colCost: [1.0, 2.0],
+          colLower: [0.0, 0.0],
+          colUpper: [double.infinity, double.infinity],
+          rowLower: [3.0, 4.0],
+          rowUpper: [double.infinity, double.infinity],
+          a: a,
+        );
+
+        expect(highs.numCol, equals(2));
+        expect(highs.numRow, equals(2));
+        expect(highs.numNz, equals(4));
+
+        final status = highs.run();
+        expect(status, equals(ModelStatus.optimal));
+        expect(highs.modelStatus, equals(ModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(3.0, 1e-6));
+
+        final sol = highs.solution;
+        expect(sol.colValue, hasLength(2));
+        expect(sol.colValue[0], closeTo(3.0, 1e-6));
+        expect(sol.colValue[1], closeTo(0.0, 1e-6));
+
+        expect(sol.rowValue, hasLength(2));
+        expect(sol.rowValue[0], closeTo(3.0, 1e-6));
+        expect(sol.rowValue[1], closeTo(6.0, 1e-6));
+
+        expect(sol.colDual, isNotNull);
+        expect(sol.colDual!, hasLength(2));
+        expect(sol.colDual![0], closeTo(0.0, 1e-6));
+        expect(sol.colDual![1], closeTo(1.0, 1e-6));
+
+        expect(sol.rowDual, isNotNull);
+        expect(sol.rowDual!, hasLength(2));
+        expect(sol.rowDual![0], closeTo(1.0, 1e-6));
+        expect(sol.rowDual![1], closeTo(0.0, 1e-6));
+
+        final info = highs.info;
+        expect(info.simplexIterationCount, greaterThanOrEqualTo(0));
+        expect(info.primalSolutionStatus, equals(SolutionStatus.feasible));
+        expect(info.dualSolutionStatus, equals(SolutionStatus.feasible));
+        expect(info.objectiveFunctionValue, closeTo(3.0, 1e-6));
+      });
+
+      test('solves LP maximization with offset and CSR matrix', () {
+        final highs = _createSolver(silent: true);
+
+        // maximize 3*x0 + 2*x1 + 10
+        // s.t.     x0 + x1 <= 4
+        //        2*x0 + x1 <= 6
+        //          x0 >= 0, x1 >= 0
+        final a = Matrix.fromDense([
+          [1.0, 1.0],
+          [2.0, 1.0],
+        ], format: MatrixFormat.rowwise);
+
+        highs.passLp(
+          colCost: [3.0, 2.0],
+          colLower: [0.0, 0.0],
+          colUpper: [double.infinity, double.infinity],
+          rowLower: [-double.infinity, -double.infinity],
+          rowUpper: [4.0, 6.0],
+          a: a,
+          sense: ObjectiveSense.maximize,
+          offset: 10.0,
+        );
+
+        final status = highs.run();
+        expect(status, equals(ModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(20.0, 1e-6));
+
+        final sol = highs.solution;
+        expect(sol.colValue[0], closeTo(2.0, 1e-6));
+        expect(sol.colValue[1], closeTo(2.0, 1e-6));
+        expect(sol.rowValue[0], closeTo(4.0, 1e-6));
+        expect(sol.rowValue[1], closeTo(6.0, 1e-6));
+      });
+
+      test('detects infeasible LP', () {
+        final highs = _createSolver(silent: true);
+
+        // minimize x0 s.t. x0 >= 5, 0 <= x0 <= 2
+        final a = Matrix.fromDense([
+          [1.0],
+        ]);
+        highs.passLp(
+          colCost: [1.0],
+          colLower: [0.0],
+          colUpper: [2.0],
+          rowLower: [5.0],
+          rowUpper: [double.infinity],
+          a: a,
+        );
+
+        final status = highs.run();
+        expect(status, equals(ModelStatus.infeasible));
+        expect(highs.modelStatus, equals(ModelStatus.infeasible));
+      });
+
+      test('detects unbounded LP', () {
+        final highs = _createSolver(silent: true);
+
+        // minimize -x0 s.t. x0 >= 0
+        final a = Matrix.zeros(0, 1);
+        highs.passLp(
+          colCost: [-1.0],
+          colLower: [0.0],
+          colUpper: [double.infinity],
+          rowLower: const [],
+          rowUpper: const [],
+          a: a,
+        );
+
+        final status = highs.run();
+        expect(
+          status,
+          anyOf(
+            equals(ModelStatus.unbounded),
+            equals(ModelStatus.unboundedOrInfeasible),
+          ),
+        );
+      });
+
+      test('solves pure integer MIP with null duals and queries MIP info', () {
+        final highs = _createSolver(silent: true);
+
+        // maximize 5*x0 + 4*x1
+        // s.t.     x0 + x1 <= 5
+        //       10*x0 + 6*x1 <= 45
+        //       x0, x1 >= 0 integer
+        final a = Matrix.fromDense([
+          [1.0, 1.0],
+          [10.0, 6.0],
+        ]);
+
+        highs.passMip(
+          colCost: [5.0, 4.0],
+          colLower: [0.0, 0.0],
+          colUpper: [double.infinity, double.infinity],
+          rowLower: [-double.infinity, -double.infinity],
+          rowUpper: [5.0, 45.0],
+          a: a,
+          integrality: [VariableType.integer, VariableType.integer],
+          sense: ObjectiveSense.maximize,
+        );
+
+        final status = highs.run();
+        expect(status, equals(ModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(23.0, 1e-6));
+
+        final sol = highs.solution;
+        expect(sol.colValue[0], closeTo(3.0, 1e-6));
+        expect(sol.colValue[1], closeTo(2.0, 1e-6));
+        expect(sol.colDual, isNull);
+        expect(sol.rowDual, isNull);
+
+        final info = highs.info;
+        expect(info.primalSolutionStatus, equals(SolutionStatus.feasible));
+        expect(info.dualSolutionStatus, equals(SolutionStatus.none));
+        expect(info.mipNodeCount, greaterThanOrEqualTo(0));
+        expect(info.mipGap, closeTo(0.0, 1e-6));
+        expect(info.mipDualBound, closeTo(23.0, 1e-6));
+      });
+
+      test('solves mixed continuous and integer MIP', () {
+        final highs = _createSolver(silent: true);
+
+        // minimize x0 + x1
+        // s.t.     x0 + x1 >= 2.5
+        //          0 <= x0 <= 2 (integer)
+        //          0 <= x1 <= 1 (continuous)
+        final a = Matrix.fromDense([
+          [1.0, 1.0],
+        ]);
+
+        highs.passMip(
+          colCost: [1.0, 1.0],
+          colLower: [0.0, 0.0],
+          colUpper: [2.0, 1.0],
+          rowLower: [2.5],
+          rowUpper: [double.infinity],
+          a: a,
+          integrality: [VariableType.integer, VariableType.continuous],
+        );
+
+        final status = highs.run();
+        expect(status, equals(ModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(2.5, 1e-6));
+
+        final sol = highs.solution;
+        expect(sol.colValue[0], closeTo(2.0, 1e-6));
+        expect(sol.colValue[1], closeTo(0.5, 1e-6));
+        expect(sol.colDual, isNull);
+        expect(sol.rowDual, isNull);
+      });
+
+      test('handles empty 0x0 LP and implicitInteger MIP variable', () {
+        final highs = _createSolver(silent: true);
+
+        highs.passLp(
+          colCost: const [],
+          colLower: const [],
+          colUpper: const [],
+          rowLower: const [],
+          rowUpper: const [],
+          a: Matrix.zeros(0, 0),
+          offset: 7.5,
+        );
+        expect(highs.numCol, equals(0));
+        expect(highs.numRow, equals(0));
+        expect(highs.run(), equals(ModelStatus.modelEmpty));
+
+        highs.clearModel();
+        highs.passMip(
+          colCost: [1.0],
+          colLower: [0.0],
+          colUpper: [5.0],
+          rowLower: [2.0],
+          rowUpper: [double.infinity],
+          a: Matrix.fromDense([
+            [1.0],
+          ]),
+          integrality: [VariableType.implicitInteger],
+        );
+        expect(highs.run(), equals(ModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(2.0, 1e-6));
+        expect(highs.solution.colValue, equals([2.0]));
+      });
+
+      test('validates dimensions, NaN vectors, and non-finite offset', () {
+        final highs = _createSolver(silent: true);
+        final a = Matrix.zeros(2, 3);
+
+        void expectBadLp({
+          List<double> colCost = const [1.0, 2.0, 3.0],
+          List<double> colLower = const [0.0, 0.0, 0.0],
+          List<double> colUpper = const [1.0, 1.0, 1.0],
+          List<double> rowLower = const [0.0, 0.0],
+          List<double> rowUpper = const [1.0, 1.0],
+          double offset = 0.0,
+        }) {
+          expect(
+            () => highs.passLp(
+              colCost: colCost,
+              colLower: colLower,
+              colUpper: colUpper,
+              rowLower: rowLower,
+              rowUpper: rowUpper,
+              a: a,
+              offset: offset,
+            ),
+            throwsArgumentError,
+          );
+        }
+
+        // Dimension mismatches.
+        expectBadLp(colCost: [1.0, 2.0]);
+        expectBadLp(colLower: [0.0, 0.0]);
+        expectBadLp(colUpper: [1.0, 1.0]);
+        expectBadLp(rowLower: [0.0]);
+        expectBadLp(rowUpper: [1.0]);
+        expect(
+          () => highs.passMip(
+            colCost: const [1.0, 2.0, 3.0],
+            colLower: const [0.0, 0.0, 0.0],
+            colUpper: const [1.0, 1.0, 1.0],
+            rowLower: const [0.0, 0.0],
+            rowUpper: const [1.0, 1.0],
+            a: a,
+            integrality: [VariableType.integer, VariableType.continuous],
+          ),
+          throwsArgumentError,
+        );
+
+        // NaN entries in LP vectors.
+        expectBadLp(colCost: [1.0, double.nan, 3.0]);
+        expectBadLp(colLower: [0.0, double.nan, 0.0]);
+        expectBadLp(colUpper: [1.0, 1.0, double.nan]);
+        expectBadLp(rowLower: [double.nan, 0.0]);
+        expectBadLp(rowUpper: [1.0, double.nan]);
+
+        // Non-finite offset.
+        expectBadLp(offset: double.nan);
+        expectBadLp(offset: double.infinity);
+        expectBadLp(offset: double.negativeInfinity);
+      });
+    });
+
+    group('incremental model building', () {
+      test(
+        'addVar and addVars add zero-cost variables and handle empty lists',
+        () {
+          final highs = _createSolver(silent: true);
+
+          highs.addVars(lower: const [], upper: const []);
+          expect(highs.numCol, equals(0));
+
+          final x0 = highs.addVar(lower: 2.0, upper: double.infinity);
+          expect(x0, equals(0));
+          expect(highs.numCol, equals(1));
+
+          highs.addVars(lower: [1.0, 0.0], upper: [5.0, double.infinity]);
+          expect(highs.numCol, equals(3));
+
+          // Add row x0 + x1 + x2 >= 10 using default upper infinity.
+          final r0 = highs.addRow(
+            lower: 10.0,
+            indices: [x0, 1, 2],
+            values: [1.0, 1.0, 1.0],
+          );
+          expect(r0, equals(0));
+          expect(highs.numRow, equals(1));
+          expect(highs.numNz, equals(3));
+
+          expect(highs.run(), equals(ModelStatus.optimal));
+          expect(highs.objectiveValue, closeTo(0.0, 1e-6));
+          final sol = highs.solution;
+          expect(sol.colValue[0], greaterThanOrEqualTo(2.0 - 1e-6));
+          expect(sol.colValue[1], inInclusiveRange(1.0 - 1e-6, 5.0 + 1e-6));
+          expect(sol.colValue[2], greaterThanOrEqualTo(-1e-6));
+          expect(sol.rowValue[0], greaterThanOrEqualTo(10.0 - 1e-6));
+        },
+      );
+
+      test(
+        'builds LP row-wise with addCol (empty) then addRow (populated)',
+        () {
+          final highs = _createSolver(silent: true);
+
+          // minimize x0 + 2*x1
+          // s.t.     x0 + x1 >= 3
+          //        2*x0 + x1 >= 4
+          //          x0 >= 0, x1 >= 0
+          final x0 = highs.addCol(
+            cost: 1.0,
+            lower: 0.0,
+            upper: double.infinity,
+          );
+          final x1 = highs.addCol(
+            cost: 2.0,
+            lower: 0.0,
+            upper: double.infinity,
+          );
+          expect(x0, equals(0));
+          expect(x1, equals(1));
+          expect(highs.numCol, equals(2));
+          expect(highs.numRow, equals(0));
+          expect(highs.numNz, equals(0));
+
+          final r0 = highs.addRow(
+            lower: 3.0,
+            indices: [x0, x1],
+            values: [1.0, 1.0],
+          );
+          final r1 = highs.addRow(
+            lower: 4.0,
+            indices: [x0, x1],
+            values: [2.0, 1.0],
+          );
+          expect(r0, equals(0));
+          expect(r1, equals(1));
+          expect(highs.numRow, equals(2));
+          expect(highs.numNz, equals(4));
+
+          _expectOptimal(highs, 3.0, [3.0, 0.0]);
+        },
+      );
+
+      test(
+        'builds LP column-wise with addRow (empty) then addCol (populated)',
+        () {
+          final highs = _createSolver(silent: true);
+
+          // minimize 2*x0 + 3*x1
+          // s.t.     x0 + 2*x1 >= 4
+          //        2*x0 +   x1 >= 5
+          //          x0 >= 0, x1 >= 0
+          // Optimal at intersection: x0 = 2, x1 = 1, obj = 7.
+          final r0 = highs.addRow(lower: 4.0);
+          final r1 = highs.addRow(lower: 5.0);
+          expect(r0, equals(0));
+          expect(r1, equals(1));
+          expect(highs.numRow, equals(2));
+          expect(highs.numNz, equals(0));
+
+          final x0 = highs.addCol(
+            cost: 2.0,
+            lower: 0.0,
+            upper: double.infinity,
+            indices: [r0, r1],
+            values: [1.0, 2.0],
+          );
+          final x1 = highs.addCol(
+            cost: 3.0,
+            lower: 0.0,
+            upper: double.infinity,
+            indices: [r0, r1],
+            values: [2.0, 1.0],
+          );
+          expect(x0, equals(0));
+          expect(x1, equals(1));
+          expect(highs.numCol, equals(2));
+          expect(highs.numNz, equals(4));
+
+          _expectOptimal(highs, 7.0, [2.0, 1.0]);
+        },
+      );
+
+      test(
+        'addCols supports null, zero-nnz, populated CSC, and empty lists',
+        () {
+          final highs = _createSolver(silent: true);
+
+          // Empty batch and zero-row matrix on 0-row model.
+          highs.addCols(cost: const [], lower: const [], upper: const []);
+          expect(highs.numCol, equals(0));
+
+          highs.addCols(
+            cost: [0.0],
+            lower: [0.0],
+            upper: [0.0],
+            a: Matrix.zeros(0, 1),
+          );
+          expect(highs.numCol, equals(1));
+          highs.clearModel();
+
+          // Add empty rows first, then populated colwise batch.
+          highs.addRows(
+            lower: [4.0, 5.0],
+            upper: [double.infinity, double.infinity],
+          );
+          expect(highs.numRow, equals(2));
+
+          highs.addCols(
+            cost: [2.0, 3.0],
+            lower: [0.0, 0.0],
+            upper: [double.infinity, double.infinity],
+            a: Matrix.fromDense([
+              [1.0, 2.0],
+              [2.0, 1.0],
+            ], format: MatrixFormat.colwise),
+          );
+          expect(highs.numCol, equals(2));
+          expect(highs.numNz, equals(4));
+
+          // Add a zero-nnz colwise matrix batch and a null-matrix batch.
+          highs.addCols(
+            cost: [10.0],
+            lower: [1.0],
+            upper: [2.0],
+            a: Matrix.zeros(2, 1, format: MatrixFormat.colwise),
+          );
+          highs.addCols(cost: [5.0], lower: [0.0], upper: [1.0]);
+          expect(highs.numCol, equals(4));
+          expect(highs.numNz, equals(4));
+
+          // Empty batch with matching 2x0 matrix.
+          highs.addCols(
+            cost: const [],
+            lower: const [],
+            upper: const [],
+            a: Matrix.zeros(2, 0, format: MatrixFormat.colwise),
+          );
+          expect(highs.numCol, equals(4));
+
+          // x0=2, x1=1 (cost 7), x2=1 (cost 10), x3=0 (cost 0) -> obj = 17.
+          _expectOptimal(highs, 17.0, [2.0, 1.0, 1.0, 0.0]);
+        },
+      );
+
+      test(
+        'addRows supports null, zero-nnz, populated CSR, and empty lists',
+        () {
+          final highs = _createSolver(silent: true);
+
+          // Empty batch and zero-col matrix on 0-col model.
+          highs.addRows(lower: const [], upper: const []);
+          expect(highs.numRow, equals(0));
+
+          highs.addRows(
+            lower: [-double.infinity],
+            upper: [double.infinity],
+            a: Matrix.zeros(1, 0, format: MatrixFormat.rowwise),
+          );
+          expect(highs.numRow, equals(1));
+          highs.clearModel();
+
+          highs.addCols(
+            cost: [1.0, 2.0],
+            lower: [0.0, 0.0],
+            upper: [double.infinity, double.infinity],
+          );
+
+          // Populated rowwise batch.
+          highs.addRows(
+            lower: [3.0, 4.0],
+            upper: [double.infinity, double.infinity],
+            a: Matrix.fromDense([
+              [1.0, 1.0],
+              [2.0, 1.0],
+            ], format: MatrixFormat.rowwise),
+          );
+          // Zero-nnz rowwise batch (0 <= 0 <= 1) and null-matrix batch.
+          highs.addRows(
+            lower: [0.0],
+            upper: [1.0],
+            a: Matrix.zeros(1, 2, format: MatrixFormat.rowwise),
+          );
+          highs.addRows(lower: [-double.infinity], upper: [double.infinity]);
+          // Empty batch with matching 0x2 matrix.
+          highs.addRows(
+            lower: const [],
+            upper: const [],
+            a: Matrix.zeros(0, 2, format: MatrixFormat.rowwise),
+          );
+
+          expect(highs.numRow, equals(4));
+          expect(highs.numNz, equals(4));
+
+          _expectOptimal(highs, 3.0, [3.0, 0.0]);
+        },
+      );
+
+      test('handles kHighsStatusWarning for tiny matrix coefficient', () {
+        final highs = _createSolver(silent: true);
+        final x0 = highs.addCol(cost: 1.0, lower: 0.0, upper: 10.0);
+
+        // HiGHS treats entries <= small_matrix_value (default 1e-9) as zero
+        // with kHighsStatusWarning, which must not throw.
+        final r0 = highs.addRow(upper: 5.0, indices: [x0], values: [1e-12]);
+        expect(r0, equals(0));
+        expect(highs.numRow, equals(1));
+        expect(highs.numNz, equals(0));
+      });
+
+      test('validates arguments, index bounds, and HiGHS bound errors', () {
+        // Out-of-range indices on an empty 0-row / 0-col model.
+        final empty = _createSolver(silent: true);
+        expect(
+          () => empty.addCol(
+            cost: 1.0,
+            lower: 0.0,
+            upper: 1.0,
+            indices: [0],
+            values: [1.0],
+          ),
+          throwsRangeError,
+        );
+        expect(
+          () => empty.addRow(lower: 0.0, indices: [0], values: [1.0]),
+          throwsRangeError,
+        );
+
+        final highs = _createSolver(silent: true);
+        highs.addCols(cost: [1.0, 1.0], lower: [0.0, 0.0], upper: [10.0, 10.0]);
+        highs.addRows(lower: [0.0], upper: [10.0]);
+        // Model currently has 2 cols, 1 row.
+
+        void expectBadCol({
+          double cost = 1.0,
+          double lower = 0.0,
+          double upper = 1.0,
+          List<int> indices = const [],
+          List<double> values = const [],
+          Matcher matcher = throwsArgumentError,
+        }) {
+          expect(
+            () => highs.addCol(
+              cost: cost,
+              lower: lower,
+              upper: upper,
+              indices: indices,
+              values: values,
+            ),
+            matcher,
+          );
+        }
+
+        void expectBadRow({
+          double lower = 0.0,
+          double upper = 1.0,
+          List<int> indices = const [],
+          List<double> values = const [],
+          Matcher matcher = throwsArgumentError,
+        }) {
+          expect(
+            () => highs.addRow(
+              lower: lower,
+              upper: upper,
+              indices: indices,
+              values: values,
+            ),
+            matcher,
+          );
+        }
+
+        void expectBadCols({
+          List<double> cost = const [1.0],
+          List<double> lower = const [0.0],
+          List<double> upper = const [1.0],
+          Matrix? a,
+          Matcher matcher = throwsArgumentError,
+        }) {
+          expect(
+            () => highs.addCols(cost: cost, lower: lower, upper: upper, a: a),
+            matcher,
+          );
+        }
+
+        void expectBadRows({
+          List<double> lower = const [0.0],
+          List<double> upper = const [1.0],
+          Matrix? a,
+          Matcher matcher = throwsArgumentError,
+        }) {
+          expect(
+            () => highs.addRows(lower: lower, upper: upper, a: a),
+            matcher,
+          );
+        }
+
+        // NaN bounds and costs.
+        expect(
+          () => highs.addVar(lower: double.nan, upper: 1.0),
+          throwsArgumentError,
+        );
+        expect(
+          () => highs.addVar(lower: 0.0, upper: double.nan),
+          throwsArgumentError,
+        );
+        expect(
+          () => highs.addVars(lower: [double.nan], upper: [1.0]),
+          throwsArgumentError,
+        );
+        expect(
+          () => highs.addVars(lower: [0.0], upper: [double.nan]),
+          throwsArgumentError,
+        );
+        expectBadCol(cost: double.nan);
+        expectBadCol(lower: double.nan);
+        expectBadCol(upper: double.nan);
+        expectBadCols(cost: [double.nan]);
+        expectBadCols(lower: [double.nan]);
+        expectBadCols(upper: [double.nan]);
+        expectBadRow(lower: double.nan);
+        expectBadRow(upper: double.nan);
+        expectBadRows(lower: [double.nan]);
+        expectBadRows(upper: [double.nan]);
+
+        // Non-finite matrix values in addCol / addRow.
+        for (final bad in [
+          double.nan,
+          double.infinity,
+          double.negativeInfinity,
+        ]) {
+          expectBadCol(indices: [0], values: [bad]);
+          expectBadRow(indices: [0], values: [bad]);
+        }
+
+        // Mismatched list lengths.
+        expect(
+          () => highs.addVars(lower: [0.0, 0.0], upper: [1.0]),
+          throwsArgumentError,
+        );
+        expectBadCol(indices: [0], values: const []);
+        expectBadCols(cost: [1.0, 2.0], lower: [0.0], upper: [1.0, 1.0]);
+        expectBadCols(cost: [1.0, 2.0], lower: [0.0, 0.0], upper: [1.0]);
+        expectBadRow(indices: [0, 1], values: [1.0]);
+        expectBadRows(lower: [0.0], upper: [1.0, 2.0]);
+
+        // Wrong Matrix format or dimensions for addCols / addRows.
+        expectBadCols(
+          a: Matrix.zeros(1, 1, format: MatrixFormat.rowwise),
+          matcher: throwsA(
+            isA<ArgumentError>().having((e) => e.name, 'name', 'a.format'),
+          ),
+        );
+        expectBadRows(
+          a: Matrix.zeros(1, 2, format: MatrixFormat.colwise),
+          matcher: throwsA(
+            isA<ArgumentError>().having((e) => e.name, 'name', 'a.format'),
+          ),
+        );
+        expectBadCols(
+          a: Matrix.zeros(2, 1, format: MatrixFormat.colwise),
+          matcher: throwsA(
+            isA<ArgumentError>()
+                .having((e) => e.name, 'name', 'a.rows')
+                .having(
+                  (e) => e.message.toString(),
+                  'message',
+                  contains('numRow'),
+                ),
+          ),
+        );
+        expectBadCols(
+          a: Matrix.zeros(1, 2, format: MatrixFormat.colwise),
+          matcher: throwsA(
+            isA<ArgumentError>()
+                .having((e) => e.name, 'name', 'a.cols')
+                .having(
+                  (e) => e.message.toString(),
+                  'message',
+                  contains('cost.length'),
+                ),
+          ),
+        );
+        expectBadRows(
+          a: Matrix.zeros(2, 2, format: MatrixFormat.rowwise),
+          matcher: throwsA(
+            isA<ArgumentError>()
+                .having((e) => e.name, 'name', 'a.rows')
+                .having(
+                  (e) => e.message.toString(),
+                  'message',
+                  contains('lower.length'),
+                ),
+          ),
+        );
+        expectBadRows(
+          a: Matrix.zeros(1, 3, format: MatrixFormat.rowwise),
+          matcher: throwsA(
+            isA<ArgumentError>()
+                .having((e) => e.name, 'name', 'a.cols')
+                .having(
+                  (e) => e.message.toString(),
+                  'message',
+                  contains('numCol'),
+                ),
+          ),
+        );
+
+        // Out-of-range / negative / overflow indices throw RangeError.
+        for (final badIdx in [-1, 1, 5, 0x80000000, -0x80000001]) {
+          expectBadCol(
+            indices: [badIdx],
+            values: [1.0],
+            matcher: throwsRangeError,
+          );
+        }
+        for (final badIdx in [-1, 2, 5, 0x80000000, -0x80000001]) {
+          expectBadRow(
+            indices: [badIdx],
+            values: [1.0],
+            matcher: throwsRangeError,
+          );
+        }
+
+        // Duplicate indices throw ArgumentError.
+        expectBadCol(indices: [0, 0], values: [1.0, 2.0]);
+        expectBadRow(indices: [0, 0], values: [1.0, 2.0]);
+
+        // Invalid infinite bounds rejected by HiGHS with HighsException.
+        expect(
+          () => highs.addVar(lower: double.infinity, upper: double.infinity),
+          throwsA(isA<HighsException>()),
+        );
+        expect(
+          () => highs.addVar(lower: -double.infinity, upper: -double.infinity),
+          throwsA(isA<HighsException>()),
+        );
+        expectBadCol(
+          lower: double.infinity,
+          upper: double.infinity,
+          matcher: throwsA(isA<HighsException>()),
+        );
+        expectBadRow(
+          lower: double.infinity,
+          upper: double.infinity,
+          matcher: throwsA(isA<HighsException>()),
+        );
+        expectBadRow(
+          lower: -double.infinity,
+          upper: -double.infinity,
+          matcher: throwsA(isA<HighsException>()),
+        );
+      });
+    });
+
+    group('in-place model modification', () {
+      test(
+        'objectiveSense and objectiveOffset defaults, set, and re-solve',
+        () {
+          final highs = _createSolver(silent: true);
+
+          // Defaults on an empty model.
+          expect(highs.objectiveSense, equals(ObjectiveSense.minimize));
+          expect(highs.objectiveOffset, equals(0.0));
+
+          // Load LP: min/max 2*x0 + offset, 1 <= x0 <= 4.
+          highs.passLp(
+            colCost: [2.0],
+            colLower: [1.0],
+            colUpper: [4.0],
+            rowLower: const [],
+            rowUpper: const [],
+            a: Matrix.zeros(0, 1),
+            sense: ObjectiveSense.maximize,
+            offset: 3.5,
+          );
+          expect(highs.objectiveSense, equals(ObjectiveSense.maximize));
+          expect(highs.objectiveOffset, equals(3.5));
+          _expectOptimal(highs, 11.5, [4.0]);
+
+          // Switch to minimize and change offset.
+          highs.objectiveSense = ObjectiveSense.minimize;
+          highs.objectiveOffset = -1.5;
+          expect(highs.objectiveSense, equals(ObjectiveSense.minimize));
+          expect(highs.objectiveOffset, equals(-1.5));
+          _expectOptimal(highs, 0.5, [1.0]);
+
+          // Non-finite offsets throw ArgumentError.
+          for (final bad in [
+            double.nan,
+            double.infinity,
+            double.negativeInfinity,
+          ]) {
+            expect(() => highs.objectiveOffset = bad, throwsArgumentError);
+          }
+        },
+      );
+
+      test('integrality query, single/batch updates, and clearIntegrality', () {
+        final highs = _createSolver(silent: true);
+
+        // clearIntegrality on an empty model is a clean no-op.
+        highs.clearIntegrality();
+
+        // max 5*x0 + 4*x1 s.t. x0 + x1 <= 5, 10*x0 + 6*x1 <= 45, x >= 0.
+        // LP relaxation optimum: x0 = 3.75, x1 = 1.25, obj = 23.75.
+        // Pure integer optimum:  x0 = 3,    x1 = 2,    obj = 23.
+        highs.passLp(
+          colCost: [5.0, 4.0],
+          colLower: [0.0, 0.0],
+          colUpper: [double.infinity, double.infinity],
+          rowLower: [-double.infinity, -double.infinity],
+          rowUpper: [5.0, 45.0],
+          a: Matrix.fromDense([
+            [1.0, 1.0],
+            [10.0, 6.0],
+          ]),
+          sense: ObjectiveSense.maximize,
+        );
+        expect(highs.getColIntegrality(0), equals(VariableType.continuous));
+        expect(highs.getColIntegrality(1), equals(VariableType.continuous));
+
+        // clearIntegrality on a continuous LP preserves model data and options.
+        highs.clearIntegrality();
+        expect(highs.options.outputFlag, isFalse);
+        _expectOptimal(highs, 23.75, [3.75, 1.25]);
+
+        // Single-column integrality change.
+        highs.changeColIntegrality(0, VariableType.integer);
+        expect(highs.getColIntegrality(0), equals(VariableType.integer));
+        expect(highs.getColIntegrality(1), equals(VariableType.continuous));
+
+        // Batch integrality change with unsorted indices and distinct values
+        // verifies paired permutation; empty list is a no-op.
+        highs.changeColsIntegrality(cols: const [], integrality: const []);
+        highs.changeColsIntegrality(
+          cols: [1, 0],
+          integrality: [VariableType.integer, VariableType.continuous],
+        );
+        expect(highs.getColIntegrality(0), equals(VariableType.continuous));
+        expect(highs.getColIntegrality(1), equals(VariableType.integer));
+
+        highs.changeColsIntegrality(
+          cols: [1, 0],
+          integrality: [VariableType.integer, VariableType.integer],
+        );
+        expect(highs.getColIntegrality(0), equals(VariableType.integer));
+        expect(highs.getColIntegrality(1), equals(VariableType.integer));
+
+        // Solve as MIP.
+        _expectOptimal(highs, 23.0, [3.0, 2.0]);
+        expect(highs.solution.colDual, isNull);
+
+        // Relax back to LP via clearIntegrality: clears status/solution while
+        // preserving options, then re-solves as continuous LP.
+        highs.clearIntegrality();
+        expect(highs.modelStatus, equals(ModelStatus.notSet));
+        expect(() => highs.solution, throwsA(isA<HighsException>()));
+        expect(highs.options.outputFlag, isFalse);
+        expect(highs.getColIntegrality(0), equals(VariableType.continuous));
+        expect(highs.getColIntegrality(1), equals(VariableType.continuous));
+        _expectOptimal(highs, 23.75, [3.75, 1.25]);
+        expect(highs.solution.colDual, isNotNull);
+      });
+
+      test('changeColCost and changeColsCost update optimal solution', () {
+        final highs = _createSolver(silent: true);
+
+        // min c0*x0 + c1*x1 + c2*x2 s.t. x0 + x1 + x2 == 4, 0 <= x <= 4.
+        highs.passLp(
+          colCost: [1.0, 5.0, 10.0],
+          colLower: [0.0, 0.0, 0.0],
+          colUpper: [4.0, 4.0, 4.0],
+          rowLower: [4.0],
+          rowUpper: [4.0],
+          a: Matrix.fromDense([
+            [1.0, 1.0, 1.0],
+          ]),
+        );
+        _expectOptimal(highs, 4.0, [4.0, 0.0, 0.0]);
+
+        // Make x1 cheapest via changeColCost.
+        highs.changeColCost(1, 0.5);
+        _expectOptimal(highs, 2.0, [0.0, 4.0, 0.0]);
+
+        // Empty list is a no-op; unsorted batch makes x2 cheapest.
+        highs.changeColsCost(cols: const [], cost: const []);
+        highs.changeColsCost(cols: [2, 1], cost: [0.25, 3.0]);
+        _expectOptimal(highs, 1.0, [0.0, 0.0, 4.0]);
+      });
+
+      test('changeColBounds, changeColsBounds, changeRowBounds, and '
+          'changeRowsBounds update optimal solution', () {
+        final highs = _createSolver(silent: true);
+
+        // min x0 + 2*x1 s.t. x0 + x1 >= 3, 2*x0 + x1 >= 4, 0 <= x <= inf.
+        highs.passLp(
+          colCost: [1.0, 2.0],
+          colLower: [0.0, 0.0],
+          colUpper: [double.infinity, double.infinity],
+          rowLower: [3.0, 4.0],
+          rowUpper: [double.infinity, double.infinity],
+          a: Matrix.fromDense([
+            [1.0, 1.0],
+            [2.0, 1.0],
+          ]),
+        );
+        _expectOptimal(highs, 3.0, [3.0, 0.0]);
+
+        // Cap x0 <= 2 via changeColBounds -> x0 = 2, x1 = 1, obj = 4.
+        highs.changeColBounds(0, lower: 0.0, upper: 2.0);
+        _expectOptimal(highs, 4.0, [2.0, 1.0]);
+
+        // Unsorted changeColsBounds + empty no-op: x0 in [1, 1], x1 in [2, 5].
+        highs.changeColsBounds(
+          cols: const [],
+          lower: const [],
+          upper: const [],
+        );
+        highs.changeColsBounds(
+          cols: [1, 0],
+          lower: [2.0, 1.0],
+          upper: [5.0, 1.0],
+        );
+        _expectOptimal(highs, 5.0, [1.0, 2.0]);
+
+        // Restore col bounds to [0, inf] and tighten row 0 via changeRowBounds:
+        // x0 + x1 >= 6 -> x0 = 6, x1 = 0, obj = 6.
+        highs.changeColsBounds(
+          cols: [0, 1],
+          lower: [0.0, 0.0],
+          upper: [double.infinity, double.infinity],
+        );
+        highs.changeRowBounds(0, lower: 6.0, upper: double.infinity);
+        _expectOptimal(highs, 6.0, [6.0, 0.0]);
+
+        // Unsorted changeRowsBounds + empty no-op:
+        // row 1: 2*x0 + x1 <= 4, row 0: x0 + x1 >= 3 -> x0 = 1, x1 = 2, obj = 5.
+        highs.changeRowsBounds(
+          rows: const [],
+          lower: const [],
+          upper: const [],
+        );
+        highs.changeRowsBounds(
+          rows: [1, 0],
+          lower: [-double.infinity, 3.0],
+          upper: [4.0, double.infinity],
+        );
+        _expectOptimal(highs, 5.0, [1.0, 2.0]);
+
+        // Invalid infinite bounds rejected by HiGHS with HighsException.
+        expect(
+          () => highs.changeColBounds(
+            0,
+            lower: double.infinity,
+            upper: double.infinity,
+          ),
+          throwsA(isA<HighsException>()),
+        );
+        expect(
+          () => highs.changeRowBounds(
+            0,
+            lower: -double.infinity,
+            upper: -double.infinity,
+          ),
+          throwsA(isA<HighsException>()),
+        );
+      });
+
+      test(
+        'changeCoeff modifies, adds, zeroes, and warns on tiny/absent zeros',
+        () {
+          final highs = _createSolver(silent: true);
+
+          // min x0 + x1 s.t. x0 >= 4, x0, x1 >= 0.
+          highs.passLp(
+            colCost: [1.0, 1.0],
+            colLower: [0.0, 0.0],
+            colUpper: [double.infinity, double.infinity],
+            rowLower: [4.0],
+            rowUpper: [double.infinity],
+            a: Matrix.fromDense([
+              [1.0, 0.0],
+            ]),
+          );
+          expect(highs.numNz, equals(1));
+          _expectOptimal(highs, 4.0, [4.0, 0.0]);
+
+          // Modify existing nonzero: 2*x0 >= 4 -> x0 = 2, obj = 2.
+          highs.changeCoeff(0, 0, 2.0);
+          expect(highs.numNz, equals(1));
+          _expectOptimal(highs, 2.0, [2.0, 0.0]);
+
+          // Add new nonzero: 2*x0 + 4*x1 >= 4 -> x1 = 1, obj = 1.
+          highs.changeCoeff(0, 1, 4.0);
+          expect(highs.numNz, equals(2));
+          _expectOptimal(highs, 1.0, [0.0, 1.0]);
+
+          // Zero existing nonzero (0, 1) -> back to 2*x0 >= 4 -> x0 = 2.
+          highs.changeCoeff(0, 1, 0.0);
+          expect(highs.numNz, equals(1));
+          _expectOptimal(highs, 2.0, [2.0, 0.0]);
+
+          // Zeroing an already-absent entry and passing a tiny value (1e-12)
+          // return kHighsStatusWarning (must not throw); passing 1e-12 on an
+          // existing entry removes it cleanly.
+          highs.changeCoeff(0, 1, 0.0);
+          highs.changeCoeff(0, 1, 1e-12);
+          expect(highs.numNz, equals(1));
+          highs.changeCoeff(0, 0, 1e-12);
+          expect(highs.numNz, equals(0));
+
+          // Matrix values >= large_matrix_value (default 1e15) fail in HiGHS.
+          expect(
+            () => highs.changeCoeff(0, 0, 1e15),
+            throwsA(isA<HighsException>()),
+          );
+
+          // Non-finite values throw ArgumentError.
+          for (final bad in [
+            double.nan,
+            double.infinity,
+            double.negativeInfinity,
+          ]) {
+            expect(() => highs.changeCoeff(0, 0, bad), throwsArgumentError);
+          }
+        },
+      );
+
+      test(
+        'deleteCols and deleteRows handle single, unsorted, and empty sets',
+        () {
+          final highs = _createSolver(silent: true);
+
+          // min 1*x0 + 2*x1 + 3*x2 + 4*x3
+          // r0: x0 + x1 >= 2
+          // r1: x1 + x2 >= 3
+          // r2: x2 + x3 >= 4
+          // r3: x0 + x3 >= 5
+          highs.passLp(
+            colCost: [1.0, 2.0, 3.0, 4.0],
+            colLower: [0.0, 0.0, 0.0, 0.0],
+            colUpper: [
+              double.infinity,
+              double.infinity,
+              double.infinity,
+              double.infinity,
+            ],
+            rowLower: [2.0, 3.0, 4.0, 5.0],
+            rowUpper: [
+              double.infinity,
+              double.infinity,
+              double.infinity,
+              double.infinity,
+            ],
+            a: Matrix.fromDense([
+              [1.0, 1.0, 0.0, 0.0],
+              [0.0, 1.0, 1.0, 0.0],
+              [0.0, 0.0, 1.0, 1.0],
+              [1.0, 0.0, 0.0, 1.0],
+            ]),
+          );
+          expect(highs.numCol, equals(4));
+          expect(highs.numRow, equals(4));
+          expect(highs.numNz, equals(8));
+
+          // Empty deletes are clean no-ops.
+          highs.deleteCols(const []);
+          highs.deleteRows(const []);
+          expect(highs.numCol, equals(4));
+          expect(highs.numRow, equals(4));
+
+          // Delete single row r3 (x0 + x3 >= 5).
+          highs.deleteRows([3]);
+          expect(highs.numRow, equals(3));
+          expect(highs.numNz, equals(6));
+
+          // Delete unsorted rows [2, 0] -> only r1 (x1 + x2 >= 3) remains;
+          // caller list must not be mutated.
+          final rowsToDelete = [2, 0];
+          highs.deleteRows(rowsToDelete);
+          expect(rowsToDelete, equals([2, 0]));
+          expect(highs.numRow, equals(1));
+          expect(highs.numNz, equals(2));
+
+          // Delete unsorted cols [3, 0] -> x1 (cost 2) and x2 (cost 3) remain;
+          // caller list must not be mutated.
+          final colsToDelete = [3, 0];
+          highs.deleteCols(colsToDelete);
+          expect(colsToDelete, equals([3, 0]));
+          expect(highs.numCol, equals(2));
+          expect(highs.numNz, equals(2));
+          // min 2*y0 + 3*y1 s.t. y0 + y1 >= 3 -> y0 = 3, y1 = 0, obj = 6.
+          _expectOptimal(highs, 6.0, [3.0, 0.0]);
+
+          // Delete single col 0 -> only y1 (cost 3, y1 >= 3) remains.
+          highs.deleteCols([0]);
+          expect(highs.numCol, equals(1));
+          expect(highs.numNz, equals(1));
+          _expectOptimal(highs, 9.0, [3.0]);
+        },
+      );
+
+      test('validates index bounds, duplicates, lengths, and NaN values', () {
+        void expectBadCol(Solver s, int badCol) {
+          expect(() => s.getColIntegrality(badCol), throwsRangeError);
+          expect(
+            () => s.changeColIntegrality(badCol, VariableType.integer),
+            throwsRangeError,
+          );
+          expect(
+            () => s.changeColsIntegrality(
+              cols: [badCol],
+              integrality: [VariableType.integer],
+            ),
+            throwsRangeError,
+          );
+          expect(() => s.changeColCost(badCol, 1.0), throwsRangeError);
+          expect(
+            () => s.changeColsCost(cols: [badCol], cost: [1.0]),
+            throwsRangeError,
+          );
+          expect(
+            () => s.changeColBounds(badCol, lower: 0.0, upper: 1.0),
+            throwsRangeError,
+          );
+          expect(
+            () =>
+                s.changeColsBounds(cols: [badCol], lower: [0.0], upper: [1.0]),
+            throwsRangeError,
+          );
+          expect(() => s.deleteCols([badCol]), throwsRangeError);
+        }
+
+        void expectBadRow(Solver s, int badRow) {
+          expect(
+            () => s.changeRowBounds(badRow, lower: 0.0, upper: 1.0),
+            throwsRangeError,
+          );
+          expect(
+            () =>
+                s.changeRowsBounds(rows: [badRow], lower: [0.0], upper: [1.0]),
+            throwsRangeError,
+          );
+          expect(() => s.deleteRows([badRow]), throwsRangeError);
+        }
+
+        // Out-of-range on an empty 0x0 model.
+        final empty = _createSolver(silent: true);
+        expectBadCol(empty, 0);
+        expectBadRow(empty, 0);
+        expect(() => empty.changeCoeff(0, 0, 1.0), throwsRangeError);
+
+        // Populated model with 2 cols, 1 row.
+        final highs = _createSolver(silent: true);
+        highs.addCols(cost: [1.0, 1.0], lower: [0.0, 0.0], upper: [10.0, 10.0]);
+        highs.addRows(lower: [0.0], upper: [10.0]);
+
+        for (final badCol in [-1, 2]) {
+          expectBadCol(highs, badCol);
+          expect(() => highs.changeCoeff(0, badCol, 1.0), throwsRangeError);
+        }
+        for (final badRow in [-1, 1]) {
+          expectBadRow(highs, badRow);
+          expect(() => highs.changeCoeff(badRow, 0, 1.0), throwsRangeError);
+        }
+
+        // Duplicate indices.
+        expect(
+          () => highs.changeColsIntegrality(
+            cols: [0, 0],
+            integrality: [VariableType.integer, VariableType.continuous],
+          ),
+          throwsArgumentError,
+        );
+        expect(
+          () => highs.changeColsCost(cols: [0, 0], cost: [1.0, 2.0]),
+          throwsArgumentError,
+        );
+        expect(
+          () => highs.changeColsBounds(
+            cols: [0, 0],
+            lower: [0.0, 0.0],
+            upper: [1.0, 1.0],
+          ),
+          throwsArgumentError,
+        );
+        expect(
+          () => highs.changeRowsBounds(
+            rows: [0, 0],
+            lower: [0.0, 0.0],
+            upper: [1.0, 1.0],
+          ),
+          throwsArgumentError,
+        );
+        expect(() => highs.deleteCols([0, 0]), throwsArgumentError);
+        expect(() => highs.deleteRows([0, 0]), throwsArgumentError);
+
+        // Mismatched lengths (including empty indices with non-empty values).
+        expect(
+          () => highs.changeColsIntegrality(
+            cols: [0, 1],
+            integrality: [VariableType.integer],
+          ),
+          throwsArgumentError,
+        );
+        expect(
+          () => highs.changeColsIntegrality(
+            cols: const [],
+            integrality: [VariableType.integer],
+          ),
+          throwsArgumentError,
+        );
+        expect(
+          () => highs.changeColsCost(cols: [0, 1], cost: [1.0]),
+          throwsArgumentError,
+        );
+        expect(
+          () => highs.changeColsCost(cols: const [], cost: [1.0]),
+          throwsArgumentError,
+        );
+        expect(
+          () => highs.changeColsBounds(
+            cols: [0, 1],
+            lower: [0.0],
+            upper: [1.0, 1.0],
+          ),
+          throwsArgumentError,
+        );
+        expect(
+          () => highs.changeColsBounds(
+            cols: [0, 1],
+            lower: [0.0, 0.0],
+            upper: [1.0],
+          ),
+          throwsArgumentError,
+        );
+        expect(
+          () => highs.changeRowsBounds(
+            rows: [0],
+            lower: [0.0, 0.0],
+            upper: [1.0],
+          ),
+          throwsArgumentError,
+        );
+        expect(
+          () => highs.changeRowsBounds(
+            rows: [0],
+            lower: [0.0],
+            upper: [1.0, 1.0],
+          ),
+          throwsArgumentError,
+        );
+
+        // NaN values.
+        expect(() => highs.changeColCost(0, double.nan), throwsArgumentError);
+        expect(
+          () => highs.changeColsCost(cols: [0], cost: [double.nan]),
+          throwsArgumentError,
+        );
+        for (final (lo, hi) in const [(double.nan, 1.0), (0.0, double.nan)]) {
+          expect(
+            () => highs.changeColBounds(0, lower: lo, upper: hi),
+            throwsArgumentError,
+          );
+          expect(
+            () => highs.changeColsBounds(cols: [0], lower: [lo], upper: [hi]),
+            throwsArgumentError,
+          );
+          expect(
+            () => highs.changeRowBounds(0, lower: lo, upper: hi),
+            throwsArgumentError,
+          );
+          expect(
+            () => highs.changeRowsBounds(rows: [0], lower: [lo], upper: [hi]),
+            throwsArgumentError,
+          );
+        }
+      });
+    });
+  });
+}

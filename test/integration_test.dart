@@ -1344,5 +1344,320 @@ void main() {
         expect(sol.rowDual, isNull);
       });
     });
+
+    group('in-place model modification', () {
+      test('call_highs_from_c full_api sequence matches raw C FFI', () {
+        final csr = Matrix.fromDense(
+          _canonicalDenseA,
+          format: MatrixFormat.rowwise,
+        );
+
+        // Stage 1: build LP incrementally via addCols + addRows, solve min.
+        final highs = _createSolver();
+        highs.addCols(
+          cost: _canonicalColCost,
+          lower: _canonicalColLower,
+          upper: _canonicalColUpper,
+        );
+        highs.addRows(
+          lower: _canonicalRowLower,
+          upper: _canonicalRowUpper,
+          a: csr,
+        );
+        expect(highs.run(), equals(ModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(2.75, _tol));
+        _expectVectorCloseTo(highs.solution.colValue, [0.5, 2.25]);
+
+        // Stage 2: switch to maximize and set offset = 3.0, re-solve LP.
+        highs.objectiveSense = ObjectiveSense.maximize;
+        highs.objectiveOffset = _canonicalOffset;
+        expect(highs.run(), equals(ModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(12.5, _tol));
+        final lpSol = highs.solution;
+        _expectVectorCloseTo(lpSol.colValue, [4.0, 5.5]);
+        _expectVectorCloseTo(lpSol.rowValue, [5.5, 15.0, 23.0]);
+
+        // Stage 3: set integrality on both columns, re-solve MIP.
+        highs.changeColsIntegrality(
+          cols: [0, 1],
+          integrality: [VariableType.integer, VariableType.integer],
+        );
+        expect(highs.run(), equals(ModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(12.0, _tol));
+        final mipSol = highs.solution;
+        _expectIntegral(mipSol.colValue);
+        expect(
+          mipSol.colValue[0] + mipSol.colValue[1] + _canonicalOffset,
+          closeTo(12.0, _tol),
+        );
+        expect(mipSol.colDual, isNull);
+        expect(mipSol.rowDual, isNull);
+
+        // Raw C FFI parity over the exact same full_api sequence.
+        final rawHighs = _createSolver();
+        using((arena) {
+          final colCostPtr = arena<ffi.Double>(2)
+            ..asTypedList(2).setAll(0, _canonicalColCost);
+          final colLowerPtr = arena<ffi.Double>(2)
+            ..asTypedList(2).setAll(0, _canonicalColLower);
+          final colUpperPtr = arena<ffi.Double>(2)
+            ..asTypedList(2).setAll(0, _canonicalColUpper);
+          final rowLowerPtr = arena<ffi.Double>(3)
+            ..asTypedList(3).setAll(0, _canonicalRowLower);
+          final rowUpperPtr = arena<ffi.Double>(3)
+            ..asTypedList(3).setAll(0, _canonicalRowUpper);
+          final aStartPtr = arena<HighsInt>(csr.start.length);
+          for (var i = 0; i < csr.start.length; i++) {
+            aStartPtr[i] = csr.start[i];
+          }
+          final aIndexPtr = arena<HighsInt>(csr.index.length);
+          for (var i = 0; i < csr.index.length; i++) {
+            aIndexPtr[i] = csr.index[i];
+          }
+          final aValuePtr = arena<ffi.Double>(csr.value.length)
+            ..asTypedList(csr.value.length).setAll(0, csr.value);
+
+          expect(
+            Highs_addCols(
+              rawHighs.pointer,
+              2,
+              colCostPtr,
+              colLowerPtr,
+              colUpperPtr,
+              0,
+              ffi.nullptr,
+              ffi.nullptr,
+              ffi.nullptr,
+            ),
+            equals(kHighsStatusOk),
+          );
+          expect(
+            Highs_addRows(
+              rawHighs.pointer,
+              3,
+              rowLowerPtr,
+              rowUpperPtr,
+              csr.nnz,
+              aStartPtr,
+              aIndexPtr,
+              aValuePtr,
+            ),
+            equals(kHighsStatusOk),
+          );
+          expect(rawHighs.run(), equals(ModelStatus.optimal));
+          expect(rawHighs.objectiveValue, closeTo(2.75, _tol));
+
+          expect(
+            Highs_changeObjectiveSense(
+              rawHighs.pointer,
+              kHighsObjSenseMaximize,
+            ),
+            equals(kHighsStatusOk),
+          );
+          expect(
+            Highs_changeObjectiveOffset(rawHighs.pointer, _canonicalOffset),
+            equals(kHighsStatusOk),
+          );
+          expect(rawHighs.run(), equals(ModelStatus.optimal));
+          expect(rawHighs.objectiveValue, closeTo(12.5, _tol));
+          final rawLpSol = rawHighs.solution;
+          _expectVectorCloseTo(rawLpSol.colValue, lpSol.colValue);
+          _expectVectorCloseTo(rawLpSol.rowValue, lpSol.rowValue);
+          _expectVectorCloseTo(rawLpSol.colDual!, lpSol.colDual!);
+          _expectVectorCloseTo(rawLpSol.rowDual!, lpSol.rowDual!);
+
+          final setPtr = arena<HighsInt>(2)
+            ..[0] = 0
+            ..[1] = 1;
+          final intPtr = arena<HighsInt>(2)
+            ..[0] = kHighsVarTypeInteger
+            ..[1] = kHighsVarTypeInteger;
+          expect(
+            Highs_changeColsIntegralityBySet(
+              rawHighs.pointer,
+              2,
+              setPtr,
+              intPtr,
+            ),
+            equals(kHighsStatusOk),
+          );
+          expect(rawHighs.run(), equals(ModelStatus.optimal));
+          expect(rawHighs.objectiveValue, closeTo(highs.objectiveValue, _tol));
+          final rawMipSol = rawHighs.solution;
+          _expectVectorCloseTo(rawMipSol.colValue, mipSol.colValue);
+          _expectVectorCloseTo(rawMipSol.rowValue, mipSol.rowValue);
+          expect(rawMipSol.colDual, isNull);
+          expect(rawMipSol.rowDual, isNull);
+        });
+      });
+
+      test(
+        'distillation.py 3-stage LP -> MIP -> relaxed LP with Gomory cut',
+        () {
+          const denseA = [
+            [2.0, 2.0],
+            [3.0, 4.0],
+            [2.0, 1.0],
+          ];
+          const colCost = [8.0, 10.0];
+          const colLower = [0.0, 0.0];
+          const colUpper = [double.infinity, double.infinity];
+          const rowLower = [7.0, 12.0, 6.0];
+          const rowUpper = [double.infinity, double.infinity, double.infinity];
+
+          final highs = _createSolver();
+          highs.addCols(cost: colCost, lower: colLower, upper: colUpper);
+          highs.addRows(
+            lower: rowLower,
+            upper: rowUpper,
+            a: Matrix.fromDense(denseA, format: MatrixFormat.rowwise),
+          );
+
+          // Stage 1: continuous LP relaxation.
+          expect(highs.run(), equals(ModelStatus.optimal));
+          expect(highs.objectiveValue, closeTo(31.2, _tol));
+          _expectVectorCloseTo(highs.solution.colValue, [2.4, 1.2]);
+          expect(highs.solution.colDual, isNotNull);
+
+          // Stage 2: enforce integrality in-place and solve as MIP.
+          highs.changeColsIntegrality(
+            cols: [0, 1],
+            integrality: [VariableType.integer, VariableType.integer],
+          );
+          expect(highs.run(), equals(ModelStatus.optimal));
+          expect(highs.objectiveValue, closeTo(32.0, _tol));
+          _expectVectorCloseTo(highs.solution.colValue, [4.0, 0.0]);
+          expect(highs.solution.colDual, isNull);
+          expect(highs.solution.rowDual, isNull);
+
+          // Stage 3: clear integrality, add Gomory cut x0 + x1 >= 4, solve LP.
+          highs.clearIntegrality();
+          final cutRow = highs.addRow(
+            lower: 4.0,
+            indices: [0, 1],
+            values: [1.0, 1.0],
+          );
+          expect(cutRow, equals(3));
+
+          expect(highs.run(), equals(ModelStatus.optimal));
+          expect(highs.objectiveValue, closeTo(32.0, _tol));
+          final cutSol = highs.solution;
+          _expectVectorCloseTo(cutSol.colValue, [4.0, 0.0]);
+          _expectVectorCloseTo(cutSol.rowValue, [8.0, 12.0, 8.0, 4.0]);
+          expect(cutSol.colDual, isNotNull);
+          expect(cutSol.rowDual, isNotNull);
+          _expectLpKktInvariants(
+            colCost: colCost,
+            colLower: colLower,
+            colUpper: colUpper,
+            rowLower: [...rowLower, 4.0],
+            rowUpper: [...rowUpper, double.infinity],
+            denseA: [
+              ...denseA,
+              [1.0, 1.0],
+            ],
+            sense: ObjectiveSense.minimize,
+            offset: 0.0,
+            objectiveValue: highs.objectiveValue,
+            sol: cutSol,
+          );
+        },
+      );
+
+      test('chip0.py in-place LP re-optimization and deletion', () {
+        final highs = _createSolver();
+        highs.passLp(
+          colCost: [10.0, 25.0],
+          colLower: [0.0, 0.0],
+          colUpper: [double.infinity, double.infinity],
+          rowLower: [-double.infinity, -double.infinity],
+          rowUpper: [80.0, 120.0],
+          a: Matrix.fromDense([
+            [1.0, 2.0],
+            [1.0, 4.0],
+          ]),
+          sense: ObjectiveSense.maximize,
+        );
+        expect(highs.run(), equals(ModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(900.0, _tol));
+        _expectVectorCloseTo(highs.solution.colValue, [40.0, 20.0]);
+
+        // Tighten row 0: x0 + 2*x1 <= 60 -> optimal (0, 30), obj = 750.
+        highs.changeRowBounds(0, lower: -double.infinity, upper: 60.0);
+        expect(highs.run(), equals(ModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(750.0, _tol));
+        _expectVectorCloseTo(highs.solution.colValue, [0.0, 30.0]);
+
+        // Raise x0 profit to 15 -> optimal (60, 0), obj = 900.
+        highs.changeColCost(0, 15.0);
+        expect(highs.run(), equals(ModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(900.0, _tol));
+        _expectVectorCloseTo(highs.solution.colValue, [60.0, 0.0]);
+
+        // Change A[0, 1] from 2.0 to 1.0: x0 + x1 <= 60, x0 + 4*x1 <= 120.
+        // Optimal at intersection (40, 20), obj = 15*40 + 25*20 = 1100.
+        highs.changeCoeff(0, 1, 1.0);
+        expect(highs.run(), equals(ModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(1100.0, _tol));
+        _expectVectorCloseTo(highs.solution.colValue, [40.0, 20.0]);
+        _expectLpKktInvariants(
+          colCost: [15.0, 25.0],
+          colLower: [0.0, 0.0],
+          colUpper: [double.infinity, double.infinity],
+          rowLower: [-double.infinity, -double.infinity],
+          rowUpper: [60.0, 120.0],
+          denseA: [
+            [1.0, 1.0],
+            [1.0, 4.0],
+          ],
+          sense: ObjectiveSense.maximize,
+          offset: 0.0,
+          objectiveValue: highs.objectiveValue,
+          sol: highs.solution,
+        );
+
+        // Delete row 1 -> only x0 + x1 <= 60 remains -> optimal (0, 60), 1500.
+        highs.deleteRows([1]);
+        expect(highs.numRow, equals(1));
+        expect(highs.run(), equals(ModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(1500.0, _tol));
+        _expectVectorCloseTo(highs.solution.colValue, [0.0, 60.0]);
+        _expectLpKktInvariants(
+          colCost: [15.0, 25.0],
+          colLower: [0.0, 0.0],
+          colUpper: [double.infinity, double.infinity],
+          rowLower: [-double.infinity],
+          rowUpper: [60.0],
+          denseA: [
+            [1.0, 1.0],
+          ],
+          sense: ObjectiveSense.maximize,
+          offset: 0.0,
+          objectiveValue: highs.objectiveValue,
+          sol: highs.solution,
+        );
+
+        // Delete col 1 -> only x0 <= 60 with cost 15 -> optimal (60), obj 900.
+        highs.deleteCols([1]);
+        expect(highs.numCol, equals(1));
+        expect(highs.run(), equals(ModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(900.0, _tol));
+        _expectVectorCloseTo(highs.solution.colValue, [60.0]);
+        _expectLpKktInvariants(
+          colCost: [15.0],
+          colLower: [0.0],
+          colUpper: [double.infinity],
+          rowLower: [-double.infinity],
+          rowUpper: [60.0],
+          denseA: [
+            [1.0],
+          ],
+          sense: ObjectiveSense.maximize,
+          offset: 0.0,
+          objectiveValue: highs.objectiveValue,
+          sol: highs.solution,
+        );
+      });
+    });
   });
 }
