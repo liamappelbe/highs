@@ -160,13 +160,7 @@ class Highs implements ffi.Finalizable {
       });
 
   void _setDoubleOption(String option, double value) {
-    if (value.isNaN) {
-      throw ArgumentError.value(
-        value,
-        'value',
-        'Option value must not be NaN.',
-      );
-    }
+    checkNotNaN(value, 'value');
     _withNativeName(
       option,
       (p, _, optionPtr) => checkStatus(
@@ -214,18 +208,6 @@ class Highs implements ffi.Finalizable {
     checkStatus(Highs_resetOptions(pointer), 'Highs_resetOptions');
   }
 
-  static void _checkNoNaN(List<double> list, String name) {
-    for (var i = 0; i < list.length; i++) {
-      if (list[i].isNaN) {
-        throw ArgumentError.value(
-          list[i],
-          '$name[$i]',
-          'Value must not be NaN.',
-        );
-      }
-    }
-  }
-
   void _passModel({
     required List<double> colCost,
     required List<double> colLower,
@@ -238,9 +220,7 @@ class Highs implements ffi.Finalizable {
     List<HighsVarType>? integrality,
   }) {
     final p = pointer;
-    if (!offset.isFinite) {
-      throw ArgumentError.value(offset, 'offset', 'Offset must be finite.');
-    }
+    checkFinite(offset, 'offset');
     final numCol = a.cols;
     final numRow = a.rows;
     checkLength(colCost.length, numCol, 'colCost');
@@ -248,11 +228,11 @@ class Highs implements ffi.Finalizable {
     checkLength(colUpper.length, numCol, 'colUpper');
     checkLength(rowLower.length, numRow, 'rowLower');
     checkLength(rowUpper.length, numRow, 'rowUpper');
-    _checkNoNaN(colCost, 'colCost');
-    _checkNoNaN(colLower, 'colLower');
-    _checkNoNaN(colUpper, 'colUpper');
-    _checkNoNaN(rowLower, 'rowLower');
-    _checkNoNaN(rowUpper, 'rowUpper');
+    checkNoNaN(colCost, 'colCost');
+    checkNoNaN(colLower, 'colLower');
+    checkNoNaN(colUpper, 'colUpper');
+    checkNoNaN(rowLower, 'rowLower');
+    checkNoNaN(rowUpper, 'rowUpper');
     if (integrality != null) {
       checkLength(integrality.length, numCol, 'integrality');
     }
@@ -375,6 +355,191 @@ class Highs implements ffi.Finalizable {
     sense: sense,
     offset: offset,
   );
+
+  /// Adds a continuous ([HighsVarType.continuous]) variable with zero
+  /// objective cost and bounds `[lower, upper]`, returning its 0-based column
+  /// index.
+  ///
+  /// Use [double.infinity] and `-double.infinity` for unbounded limits.
+  int addVar({required double lower, required double upper}) {
+    final p = pointer;
+    checkNotNaN(lower, 'lower');
+    checkNotNaN(upper, 'upper');
+    final index = Highs_getNumCol(p);
+    checkStatus(Highs_addVar(p, lower, upper), 'Highs_addVar');
+    return index;
+  }
+
+  /// Adds multiple continuous ([HighsVarType.continuous]) variables with zero
+  /// objective cost and bounds `[lower[i], upper[i]]`.
+  ///
+  /// Use [double.infinity] and `-double.infinity` for unbounded limits.
+  void addVars({required List<double> lower, required List<double> upper}) {
+    final p = pointer;
+    final count = lower.length;
+    checkLength(upper.length, count, 'upper');
+    checkInt32(count, 'lower.length');
+    checkNoNaN(lower, 'lower');
+    checkNoNaN(upper, 'upper');
+    using((arena) {
+      final lowerPtr = copyDoubleList(arena, lower);
+      final upperPtr = copyDoubleList(arena, upper);
+      checkStatus(Highs_addVars(p, count, lowerPtr, upperPtr), 'Highs_addVars');
+    });
+  }
+
+  /// Adds a continuous ([HighsVarType.continuous]) column (variable) with
+  /// objective coefficient [cost], bounds `[lower, upper]`, and optional
+  /// sparse row entries ([indices], [values]), returning its 0-based column
+  /// index.
+  ///
+  /// [indices] must contain distinct 0-based row indices in `[0, numRow)`,
+  /// and [values] must have the same length with finite entries.
+  /// Use [double.infinity] and `-double.infinity` for unbounded limits.
+  int addCol({
+    required double cost,
+    required double lower,
+    required double upper,
+    List<int> indices = const [],
+    List<double> values = const [],
+  }) {
+    final p = pointer;
+    checkNotNaN(cost, 'cost');
+    checkNotNaN(lower, 'lower');
+    checkNotNaN(upper, 'upper');
+    final index = Highs_getNumCol(p);
+    withSparseEntry(indices, values, Highs_getNumRow(p), (
+      nnz,
+      indexPtr,
+      valuePtr,
+    ) {
+      checkStatus(
+        Highs_addCol(p, cost, lower, upper, nnz, indexPtr, valuePtr),
+        'Highs_addCol',
+      );
+    });
+    return index;
+  }
+
+  /// Adds multiple continuous ([HighsVarType.continuous]) columns (variables)
+  /// with objective coefficients [cost], bounds `[lower[i], upper[i]]`, and
+  /// optional sparse constraint matrix [a].
+  ///
+  /// When provided, [a] must have [HighsMatrixFormat.colwise] format,
+  /// `a.rows == numRow`, and `a.cols == cost.length`.
+  /// Use [double.infinity] and `-double.infinity` for unbounded limits.
+  void addCols({
+    required List<double> cost,
+    required List<double> lower,
+    required List<double> upper,
+    Matrix? a,
+  }) {
+    final p = pointer;
+    final count = cost.length;
+    checkNoNaN(cost, 'cost');
+    withBatchBoundsAndMatrix(
+      count: count,
+      countName: 'cost.length',
+      lower: lower,
+      upper: upper,
+      a: a,
+      expectedFormat: HighsMatrixFormat.colwise,
+      expectedRows: Highs_getNumRow(p),
+      expectedRowsLabel: 'numRow',
+      expectedCols: count,
+      expectedColsLabel: 'cost.length',
+      fn: (arena, lowerPtr, upperPtr, nnz, startsPtr, indexPtr, valuePtr) {
+        final costPtr = copyDoubleList(arena, cost);
+        checkStatus(
+          Highs_addCols(
+            p,
+            count,
+            costPtr,
+            lowerPtr,
+            upperPtr,
+            nnz,
+            startsPtr,
+            indexPtr,
+            valuePtr,
+          ),
+          'Highs_addCols',
+        );
+      },
+    );
+  }
+
+  /// Adds a row (linear constraint) with bounds `[lower, upper]` and optional
+  /// sparse column entries ([indices], [values]), returning its 0-based row
+  /// index.
+  ///
+  /// [lower] defaults to `-double.infinity` and [upper] defaults to
+  /// [double.infinity]. [indices] must contain distinct 0-based column indices
+  /// in `[0, numCol)`, and [values] must have the same length with finite
+  /// entries.
+  int addRow({
+    double lower = -double.infinity,
+    double upper = double.infinity,
+    List<int> indices = const [],
+    List<double> values = const [],
+  }) {
+    final p = pointer;
+    checkNotNaN(lower, 'lower');
+    checkNotNaN(upper, 'upper');
+    final index = Highs_getNumRow(p);
+    withSparseEntry(indices, values, Highs_getNumCol(p), (
+      nnz,
+      indexPtr,
+      valuePtr,
+    ) {
+      checkStatus(
+        Highs_addRow(p, lower, upper, nnz, indexPtr, valuePtr),
+        'Highs_addRow',
+      );
+    });
+    return index;
+  }
+
+  /// Adds multiple rows (linear constraints) with bounds `[lower[i], upper[i]]`
+  /// and optional sparse constraint matrix [a].
+  ///
+  /// When provided, [a] must have [HighsMatrixFormat.rowwise] format,
+  /// `a.rows == lower.length`, and `a.cols == numCol`.
+  /// Use [double.infinity] and `-double.infinity` for unbounded limits.
+  void addRows({
+    required List<double> lower,
+    required List<double> upper,
+    Matrix? a,
+  }) {
+    final p = pointer;
+    final count = lower.length;
+    withBatchBoundsAndMatrix(
+      count: count,
+      countName: 'lower.length',
+      lower: lower,
+      upper: upper,
+      a: a,
+      expectedFormat: HighsMatrixFormat.rowwise,
+      expectedRows: count,
+      expectedRowsLabel: 'lower.length',
+      expectedCols: Highs_getNumCol(p),
+      expectedColsLabel: 'numCol',
+      fn: (_, lowerPtr, upperPtr, nnz, startsPtr, indexPtr, valuePtr) {
+        checkStatus(
+          Highs_addRows(
+            p,
+            count,
+            lowerPtr,
+            upperPtr,
+            nnz,
+            startsPtr,
+            indexPtr,
+            valuePtr,
+          ),
+          'Highs_addRows',
+        );
+      },
+    );
+  }
 
   /// Optimizes the incumbent model and returns its [HighsModelStatus].
   HighsModelStatus run() {

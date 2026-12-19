@@ -57,16 +57,6 @@ class Matrix {
     checkInt32(cols, 'cols');
   }
 
-  static void _checkFinite(double value) {
-    if (!value.isFinite) {
-      throw ArgumentError.value(
-        value,
-        'value',
-        'Matrix entries must be finite.',
-      );
-    }
-  }
-
   static int _majorDim(int rows, int cols, HighsMatrixFormat format) =>
       format == HighsMatrixFormat.colwise ? cols : rows;
 
@@ -137,7 +127,7 @@ class Matrix {
             'Duplicate index $idx in ${isColwise ? 'column' : 'row'} $major.',
           );
         }
-        _checkFinite(values[k]);
+        checkFinite(values[k], 'values[$k]');
       }
     }
 
@@ -232,7 +222,7 @@ class Matrix {
       start[major] = indices.length;
       for (var minor = 0; minor < minorDim; minor++) {
         final val = isColwise ? matrix[minor][major] : matrix[major][minor];
-        _checkFinite(val);
+        checkFinite(val, 'matrix[$minor][$major]');
         if (val != 0.0) {
           indices.add(minor);
           values.add(val);
@@ -279,7 +269,7 @@ class Matrix {
           'Index ($row, $col) out of bounds for matrix of size $rows x $cols.',
         );
       }
-      _checkFinite(value);
+      checkFinite(value, 'value');
       entries.add((
         major: isColwise ? col : row,
         minor: isColwise ? row : col,
@@ -310,7 +300,7 @@ class Matrix {
         sum += entries[i].value;
         i++;
       }
-      _checkFinite(sum);
+      checkFinite(sum, 'value');
       if (sum == 0.0) continue;
       while (major <= curMajor) {
         start[major++] = indices.length;

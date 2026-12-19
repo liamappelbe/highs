@@ -164,6 +164,65 @@ void main() {
     });
   });
 
+  group('NaN and finiteness checks', () {
+    test('checkNotNaN accepts finite and infinite values, rejects NaN', () {
+      expect(() => checkNotNaN(0.0, 'v'), returnsNormally);
+      expect(() => checkNotNaN(double.infinity, 'v'), returnsNormally);
+      expect(() => checkNotNaN(double.negativeInfinity, 'v'), returnsNormally);
+      expect(
+        () => checkNotNaN(double.nan, 'lower'),
+        throwsA(isA<ArgumentError>().having((e) => e.name, 'name', 'lower')),
+      );
+    });
+
+    test('checkNoNaN accepts lists without NaN, rejects lists with NaN', () {
+      expect(
+        () => checkNoNaN([0.0, double.infinity, -double.infinity], 'bounds'),
+        returnsNormally,
+      );
+      expect(
+        () => checkNoNaN([1.0, double.nan, 2.0], 'bounds'),
+        throwsA(
+          isA<ArgumentError>().having((e) => e.name, 'name', 'bounds[1]'),
+        ),
+      );
+    });
+
+    test('checkFinite accepts finite values, rejects NaN and infinities', () {
+      expect(() => checkFinite(0.0, 'v'), returnsNormally);
+      expect(() => checkFinite(-42.5, 'v'), returnsNormally);
+      for (final bad in [
+        double.nan,
+        double.infinity,
+        double.negativeInfinity,
+      ]) {
+        expect(
+          () => checkFinite(bad, 'offset'),
+          throwsA(isA<ArgumentError>().having((e) => e.name, 'name', 'offset')),
+        );
+      }
+    });
+
+    test('checkFiniteList accepts finite lists, rejects non-finite items', () {
+      expect(
+        () => checkFiniteList([-1.5, 0.0, 2.5], 'values'),
+        returnsNormally,
+      );
+      for (final bad in [
+        double.nan,
+        double.infinity,
+        double.negativeInfinity,
+      ]) {
+        expect(
+          () => checkFiniteList([1.0, bad], 'values'),
+          throwsA(
+            isA<ArgumentError>().having((e) => e.name, 'name', 'values[1]'),
+          ),
+        );
+      }
+    });
+  });
+
   group('copyDoubleList and copyIntList', () {
     test('return nullptr for empty lists', () {
       using((arena) {
@@ -195,6 +254,224 @@ void main() {
         expect(() => copyIntList(arena, [0x80000000]), throwsRangeError);
         expect(() => copyIntList(arena, [-0x80000001]), throwsRangeError);
       });
+    });
+  });
+
+  group('checkAddMatrix', () {
+    test('accepts null and matching matrix', () {
+      expect(
+        () => checkAddMatrix(
+          null,
+          expectedFormat: HighsMatrixFormat.colwise,
+          expectedRows: 2,
+          expectedRowsLabel: 'numRow',
+          expectedCols: 3,
+          expectedColsLabel: 'cost.length',
+        ),
+        returnsNormally,
+      );
+      final m = Matrix.zeros(2, 3, format: HighsMatrixFormat.colwise);
+      expect(
+        () => checkAddMatrix(
+          m,
+          expectedFormat: HighsMatrixFormat.colwise,
+          expectedRows: 2,
+          expectedRowsLabel: 'numRow',
+          expectedCols: 3,
+          expectedColsLabel: 'cost.length',
+        ),
+        returnsNormally,
+      );
+    });
+
+    test('rejects mismatched format, rows, or cols', () {
+      final rowwise = Matrix.zeros(2, 3, format: HighsMatrixFormat.rowwise);
+      expect(
+        () => checkAddMatrix(
+          rowwise,
+          expectedFormat: HighsMatrixFormat.colwise,
+          expectedRows: 2,
+          expectedRowsLabel: 'numRow',
+          expectedCols: 3,
+          expectedColsLabel: 'cost.length',
+        ),
+        throwsA(isA<ArgumentError>().having((e) => e.name, 'name', 'a.format')),
+      );
+
+      final wrongRows = Matrix.zeros(1, 3, format: HighsMatrixFormat.colwise);
+      expect(
+        () => checkAddMatrix(
+          wrongRows,
+          expectedFormat: HighsMatrixFormat.colwise,
+          expectedRows: 2,
+          expectedRowsLabel: 'numRow',
+          expectedCols: 3,
+          expectedColsLabel: 'cost.length',
+        ),
+        throwsA(isA<ArgumentError>().having((e) => e.name, 'name', 'a.rows')),
+      );
+
+      final wrongCols = Matrix.zeros(2, 4, format: HighsMatrixFormat.colwise);
+      expect(
+        () => checkAddMatrix(
+          wrongCols,
+          expectedFormat: HighsMatrixFormat.colwise,
+          expectedRows: 2,
+          expectedRowsLabel: 'numRow',
+          expectedCols: 3,
+          expectedColsLabel: 'cost.length',
+        ),
+        throwsA(isA<ArgumentError>().having((e) => e.name, 'name', 'a.cols')),
+      );
+    });
+  });
+
+  group('copyOptionalMatrix', () {
+    test('returns zero and null pointers for null or empty matrix', () {
+      using((arena) {
+        final (nnzNull, startsNull, indexNull, valueNull) = copyOptionalMatrix(
+          arena,
+          null,
+        );
+        expect(nnzNull, equals(0));
+        expect(startsNull, equals(ffi.nullptr));
+        expect(indexNull, equals(ffi.nullptr));
+        expect(valueNull, equals(ffi.nullptr));
+
+        final empty = Matrix.zeros(2, 2);
+        final (nnzEmpty, startsEmpty, indexEmpty, valueEmpty) =
+            copyOptionalMatrix(arena, empty);
+        expect(nnzEmpty, equals(0));
+        expect(startsEmpty, equals(ffi.nullptr));
+        expect(indexEmpty, equals(ffi.nullptr));
+        expect(valueEmpty, equals(ffi.nullptr));
+      });
+    });
+
+    test('copies non-empty matrix buffers', () {
+      final m = Matrix.fromDense([
+        [1.0, 0.0],
+        [0.0, 2.5],
+      ]);
+      using((arena) {
+        final (nnz, starts, index, value) = copyOptionalMatrix(arena, m);
+        expect(nnz, equals(2));
+        expect(starts[0], equals(0));
+        expect(starts[1], equals(1));
+        expect(starts[2], equals(2));
+        expect(index[0], equals(0));
+        expect(index[1], equals(1));
+        expect(value[0], equals(1.0));
+        expect(value[1], equals(2.5));
+      });
+    });
+  });
+
+  group('withSparseEntry', () {
+    test('copies valid sparse entries and invokes callback', () {
+      var called = false;
+      withSparseEntry([0, 2], [1.5, -3.0], 3, (nnz, indexPtr, valuePtr) {
+        called = true;
+        expect(nnz, equals(2));
+        expect(indexPtr[0], equals(0));
+        expect(indexPtr[1], equals(2));
+        expect(valuePtr[0], equals(1.5));
+        expect(valuePtr[1], equals(-3.0));
+      });
+      expect(called, isTrue);
+    });
+
+    test(
+      'rejects mismatched lengths, out-of-bounds, duplicates, non-finite',
+      () {
+        expect(
+          () => withSparseEntry([0], [1.0, 2.0], 2, (_, _, _) {}),
+          throwsArgumentError,
+        );
+        expect(
+          () => withSparseEntry([-1], [1.0], 2, (_, _, _) {}),
+          throwsRangeError,
+        );
+        expect(
+          () => withSparseEntry([2], [1.0], 2, (_, _, _) {}),
+          throwsRangeError,
+        );
+        expect(
+          () => withSparseEntry([1, 1], [1.0, 2.0], 2, (_, _, _) {}),
+          throwsArgumentError,
+        );
+        expect(
+          () => withSparseEntry([0], [double.infinity], 2, (_, _, _) {}),
+          throwsArgumentError,
+        );
+      },
+    );
+  });
+
+  group('withBatchBoundsAndMatrix', () {
+    test('validates and copies bounds and optional matrix', () {
+      final m = Matrix.fromDense([
+        [2.0, 0.0],
+      ], format: HighsMatrixFormat.rowwise);
+      var called = false;
+      withBatchBoundsAndMatrix(
+        count: 1,
+        countName: 'lower.length',
+        lower: [-double.infinity],
+        upper: [5.0],
+        a: m,
+        expectedFormat: HighsMatrixFormat.rowwise,
+        expectedRows: 1,
+        expectedRowsLabel: 'lower.length',
+        expectedCols: 2,
+        expectedColsLabel: 'numCol',
+        fn: (_, lowerPtr, upperPtr, nnz, startsPtr, indexPtr, valuePtr) {
+          called = true;
+          expect(lowerPtr[0], equals(-double.infinity));
+          expect(upperPtr[0], equals(5.0));
+          expect(nnz, equals(1));
+          expect(startsPtr[0], equals(0));
+          expect(startsPtr[1], equals(1));
+          expect(indexPtr[0], equals(0));
+          expect(valuePtr[0], equals(2.0));
+        },
+      );
+      expect(called, isTrue);
+    });
+
+    test('rejects NaN bounds or length mismatch', () {
+      expect(
+        () => withBatchBoundsAndMatrix(
+          count: 1,
+          countName: 'lower.length',
+          lower: [double.nan],
+          upper: [1.0],
+          a: null,
+          expectedFormat: HighsMatrixFormat.rowwise,
+          expectedRows: 1,
+          expectedRowsLabel: 'lower.length',
+          expectedCols: 2,
+          expectedColsLabel: 'numCol',
+          fn: (_, _, _, _, _, _, _) {},
+        ),
+        throwsArgumentError,
+      );
+      expect(
+        () => withBatchBoundsAndMatrix(
+          count: 2,
+          countName: 'lower.length',
+          lower: [0.0],
+          upper: [1.0, 2.0],
+          a: null,
+          expectedFormat: HighsMatrixFormat.rowwise,
+          expectedRows: 2,
+          expectedRowsLabel: 'lower.length',
+          expectedCols: 2,
+          expectedColsLabel: 'numCol',
+          fn: (_, _, _, _, _, _, _) {},
+        ),
+        throwsArgumentError,
+      );
     });
   });
 }

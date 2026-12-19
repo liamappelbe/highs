@@ -18,6 +18,7 @@ import 'dart:ffi' as ffi;
 import 'package:ffi/ffi.dart';
 
 import 'highs_bindings.g.dart';
+import 'matrix.dart';
 
 const int _minInt32 = -0x80000000;
 const int _maxInt32 = 0x7fffffff;
@@ -182,6 +183,34 @@ void checkLength(int actual, int expected, String name) {
   }
 }
 
+/// Throws an [ArgumentError] if [value] is NaN.
+void checkNotNaN(double value, String name) {
+  if (value.isNaN) {
+    throw ArgumentError.value(value, name, 'Value must not be NaN.');
+  }
+}
+
+/// Throws an [ArgumentError] if any element of [list] is NaN.
+void checkNoNaN(List<double> list, String name) {
+  for (var i = 0; i < list.length; i++) {
+    checkNotNaN(list[i], '$name[$i]');
+  }
+}
+
+/// Throws an [ArgumentError] if [value] is not finite (NaN or infinite).
+void checkFinite(double value, String name) {
+  if (!value.isFinite) {
+    throw ArgumentError.value(value, name, 'Value must be finite.');
+  }
+}
+
+/// Throws an [ArgumentError] if any element of [list] is not finite.
+void checkFiniteList(List<double> list, String name) {
+  for (var i = 0; i < list.length; i++) {
+    checkFinite(list[i], '$name[$i]');
+  }
+}
+
 /// Allocates and copies a [List<double>] to native `double` array memory using
 /// [allocator].
 ffi.Pointer<ffi.Double> copyDoubleList(
@@ -205,4 +234,143 @@ ffi.Pointer<HighsInt> copyIntList(ffi.Allocator allocator, List<int> list) {
     ptr[i] = v;
   }
   return ptr;
+}
+
+/// Validates an optional incremental constraint matrix [a] against its expected
+/// storage format and dimensions.
+void checkAddMatrix(
+  Matrix? a, {
+  required HighsMatrixFormat expectedFormat,
+  required int expectedRows,
+  required String expectedRowsLabel,
+  required int expectedCols,
+  required String expectedColsLabel,
+}) {
+  if (a == null) return;
+  if (a.format != expectedFormat) {
+    throw ArgumentError.value(
+      a.format,
+      'a.format',
+      'Matrix format must be $expectedFormat.',
+    );
+  }
+  if (a.rows != expectedRows) {
+    throw ArgumentError.value(
+      a.rows,
+      'a.rows',
+      'Matrix row count (${a.rows}) must equal '
+          '$expectedRowsLabel ($expectedRows).',
+    );
+  }
+  if (a.cols != expectedCols) {
+    throw ArgumentError.value(
+      a.cols,
+      'a.cols',
+      'Matrix column count (${a.cols}) must equal '
+          '$expectedColsLabel ($expectedCols).',
+    );
+  }
+}
+
+/// Copies an optional sparse [Matrix] into [arena], returning zero and null
+/// pointers when [a] is null or empty.
+(
+  int nnz,
+  ffi.Pointer<HighsInt> starts,
+  ffi.Pointer<HighsInt> index,
+  ffi.Pointer<ffi.Double> value,
+)
+copyOptionalMatrix(Arena arena, Matrix? a) {
+  if (a == null || a.nnz == 0) {
+    return (0, ffi.nullptr, ffi.nullptr, ffi.nullptr);
+  }
+  return (
+    a.nnz,
+    copyIntList(arena, a.start),
+    copyIntList(arena, a.index),
+    copyDoubleList(arena, a.value),
+  );
+}
+
+/// Validates sparse entry [indices] and [values] against dimension [dim],
+/// copies them into an [Arena], and invokes [fn].
+void withSparseEntry(
+  List<int> indices,
+  List<double> values,
+  int dim,
+  void Function(
+    int nnz,
+    ffi.Pointer<HighsInt> indexPtr,
+    ffi.Pointer<ffi.Double> valuePtr,
+  )
+  fn,
+) {
+  final nnz = indices.length;
+  checkLength(values.length, nnz, 'values');
+  checkInt32(nnz, 'indices.length');
+  checkFiniteList(values, 'values');
+  final seen = <int>{};
+  for (var i = 0; i < nnz; i++) {
+    final idx = indices[i];
+    if (idx < 0 || idx >= dim) {
+      throw RangeError('Index $idx at indices[$i] out of bounds [0, $dim).');
+    }
+    if (!seen.add(idx)) {
+      throw ArgumentError.value(
+        idx,
+        'indices[$i]',
+        'Duplicate index $idx in indices.',
+      );
+    }
+  }
+  using((arena) {
+    final indexPtr = copyIntList(arena, indices);
+    final valuePtr = copyDoubleList(arena, values);
+    fn(nnz, indexPtr, valuePtr);
+  });
+}
+
+/// Validates batch bounds and an optional sparse matrix [a], copies them into
+/// an [Arena], and invokes [fn].
+void withBatchBoundsAndMatrix({
+  required int count,
+  required String countName,
+  required List<double> lower,
+  required List<double> upper,
+  required Matrix? a,
+  required HighsMatrixFormat expectedFormat,
+  required int expectedRows,
+  required String expectedRowsLabel,
+  required int expectedCols,
+  required String expectedColsLabel,
+  required void Function(
+    Arena arena,
+    ffi.Pointer<ffi.Double> lowerPtr,
+    ffi.Pointer<ffi.Double> upperPtr,
+    int nnz,
+    ffi.Pointer<HighsInt> startsPtr,
+    ffi.Pointer<HighsInt> indexPtr,
+    ffi.Pointer<ffi.Double> valuePtr,
+  )
+  fn,
+}) {
+  checkLength(lower.length, count, 'lower');
+  checkLength(upper.length, count, 'upper');
+  checkInt32(count, countName);
+  checkNoNaN(lower, 'lower');
+  checkNoNaN(upper, 'upper');
+  checkAddMatrix(
+    a,
+    expectedFormat: expectedFormat,
+    expectedRows: expectedRows,
+    expectedRowsLabel: expectedRowsLabel,
+    expectedCols: expectedCols,
+    expectedColsLabel: expectedColsLabel,
+  );
+  using((arena) {
+    final lowerPtr = copyDoubleList(arena, lower);
+    final upperPtr = copyDoubleList(arena, upper);
+    final (nnz, startsPtr, indexPtr, valuePtr) = copyOptionalMatrix(arena, a);
+    fn(arena, lowerPtr, upperPtr, nnz, startsPtr, indexPtr, valuePtr);
+  });
 }

@@ -1097,5 +1097,255 @@ void main() {
         expect(highs.modelStatus, equals(HighsModelStatus.iterationLimit));
       });
     });
+
+    group('incremental model building', () {
+      test('Docs.py Variant A: single addCol + addRow with default bounds', () {
+        final highs = _createHighs();
+
+        final x0 = highs.addCol(cost: 1.0, lower: 0.0, upper: 4.0);
+        final x1 = highs.addCol(cost: 1.0, lower: 1.0, upper: double.infinity);
+        expect(x0, equals(0));
+        expect(x1, equals(1));
+
+        final r0 = highs.addRow(upper: 7.0, indices: [x1], values: [1.0]);
+        final r1 = highs.addRow(
+          lower: 5.0,
+          upper: 15.0,
+          indices: [x0, x1],
+          values: [1.0, 2.0],
+        );
+        final r2 = highs.addRow(
+          lower: 6.0,
+          indices: [x0, x1],
+          values: [3.0, 2.0],
+        );
+        expect([r0, r1, r2], equals([0, 1, 2]));
+
+        expect(highs.run(), equals(HighsModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(2.75, _tol));
+
+        final sol = highs.solution;
+        _expectVectorCloseTo(sol.colValue, [0.5, 2.25]);
+        _expectVectorCloseTo(sol.rowValue, [2.25, 5.0, 6.0]);
+        _expectVectorCloseTo(sol.colDual!, [0.0, 0.0]);
+        _expectVectorCloseTo(sol.rowDual!, [0.0, 0.25, 0.25]);
+      });
+
+      test('Docs.py / call_highs_from_c Variant B: batch addCols + addRows '
+          'matches raw Highs_addCols + Highs_addRows', () {
+        final csr = Matrix.fromDense(
+          _canonicalDenseA,
+          format: HighsMatrixFormat.rowwise,
+        );
+
+        final highs = _createHighs();
+        highs.addCols(
+          cost: _canonicalColCost,
+          lower: _canonicalColLower,
+          upper: _canonicalColUpper,
+        );
+        highs.addRows(
+          lower: _canonicalRowLower,
+          upper: _canonicalRowUpper,
+          a: csr,
+        );
+
+        expect(highs.run(), equals(HighsModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(2.75, _tol));
+        final wrapperSol = highs.solution;
+        _expectVectorCloseTo(wrapperSol.colValue, [0.5, 2.25]);
+        _expectVectorCloseTo(wrapperSol.rowValue, [2.25, 5.0, 6.0]);
+        _expectVectorCloseTo(wrapperSol.rowDual!, [0.0, 0.25, 0.25]);
+
+        // Raw FFI parity with Highs_addCols + Highs_addRows.
+        final rawHighs = _createHighs();
+        using((arena) {
+          final colCostPtr = arena<ffi.Double>(2)
+            ..asTypedList(2).setAll(0, _canonicalColCost);
+          final colLowerPtr = arena<ffi.Double>(2)
+            ..asTypedList(2).setAll(0, _canonicalColLower);
+          final colUpperPtr = arena<ffi.Double>(2)
+            ..asTypedList(2).setAll(0, _canonicalColUpper);
+          final rowLowerPtr = arena<ffi.Double>(3)
+            ..asTypedList(3).setAll(0, _canonicalRowLower);
+          final rowUpperPtr = arena<ffi.Double>(3)
+            ..asTypedList(3).setAll(0, _canonicalRowUpper);
+          final aStartPtr = arena<HighsInt>(csr.start.length);
+          for (var i = 0; i < csr.start.length; i++) {
+            aStartPtr[i] = csr.start[i];
+          }
+          final aIndexPtr = arena<HighsInt>(csr.index.length);
+          for (var i = 0; i < csr.index.length; i++) {
+            aIndexPtr[i] = csr.index[i];
+          }
+          final aValuePtr = arena<ffi.Double>(csr.value.length)
+            ..asTypedList(csr.value.length).setAll(0, csr.value);
+
+          expect(
+            Highs_addCols(
+              rawHighs.pointer,
+              2,
+              colCostPtr,
+              colLowerPtr,
+              colUpperPtr,
+              0,
+              ffi.nullptr,
+              ffi.nullptr,
+              ffi.nullptr,
+            ),
+            equals(kHighsStatusOk),
+          );
+          expect(
+            Highs_addRows(
+              rawHighs.pointer,
+              3,
+              rowLowerPtr,
+              rowUpperPtr,
+              csr.nnz,
+              aStartPtr,
+              aIndexPtr,
+              aValuePtr,
+            ),
+            equals(kHighsStatusOk),
+          );
+        });
+
+        expect(rawHighs.run(), equals(HighsModelStatus.optimal));
+        expect(rawHighs.objectiveValue, closeTo(highs.objectiveValue, _tol));
+        final rawSol = rawHighs.solution;
+        _expectVectorCloseTo(rawSol.colValue, wrapperSol.colValue);
+        _expectVectorCloseTo(rawSol.rowValue, wrapperSol.rowValue);
+        _expectVectorCloseTo(rawSol.colDual!, wrapperSol.colDual!);
+        _expectVectorCloseTo(rawSol.rowDual!, wrapperSol.rowDual!);
+      });
+
+      test('distillation.py LP + Gomory cutting plane', () {
+        final highs = _createHighs();
+        highs.addCols(
+          cost: [8.0, 10.0],
+          lower: [0.0, 0.0],
+          upper: [double.infinity, double.infinity],
+        );
+        highs.addRows(
+          lower: [7.0, 12.0, 6.0],
+          upper: [double.infinity, double.infinity, double.infinity],
+          a: Matrix.fromDense([
+            [2.0, 2.0],
+            [3.0, 4.0],
+            [2.0, 1.0],
+          ], format: HighsMatrixFormat.rowwise),
+        );
+
+        expect(highs.run(), equals(HighsModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(31.2, _tol));
+        _expectVectorCloseTo(highs.solution.colValue, [2.4, 1.2]);
+
+        // Add Gomory cutting plane: TypeA + TypeB >= 4.
+        final cutRow = highs.addRow(
+          lower: 4.0,
+          indices: [0, 1],
+          values: [1.0, 1.0],
+        );
+        expect(cutRow, equals(3));
+
+        expect(highs.run(), equals(HighsModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(32.0, _tol));
+        _expectVectorCloseTo(highs.solution.colValue, [4.0, 0.0]);
+        _expectVectorCloseTo(highs.solution.rowValue, [8.0, 12.0, 8.0, 4.0]);
+      });
+
+      test('column-generation style: row-first addRows then CSC addCols '
+          'matches passLp', () {
+        const denseA = [
+          [2.0, 2.0],
+          [3.0, 4.0],
+          [2.0, 1.0],
+        ];
+        const colCost = [8.0, 10.0];
+        const colLower = [0.0, 0.0];
+        const colUpper = [double.infinity, double.infinity];
+        const rowLower = [7.0, 12.0, 6.0];
+        const rowUpper = [double.infinity, double.infinity, double.infinity];
+
+        final incremental = _createHighs();
+        incremental.addRows(lower: rowLower, upper: rowUpper);
+        incremental.addCols(
+          cost: colCost,
+          lower: colLower,
+          upper: colUpper,
+          a: Matrix.fromDense(denseA, format: HighsMatrixFormat.colwise),
+        );
+
+        final oneShot = _createHighs();
+        oneShot.passLp(
+          colCost: colCost,
+          colLower: colLower,
+          colUpper: colUpper,
+          rowLower: rowLower,
+          rowUpper: rowUpper,
+          a: Matrix.fromDense(denseA, format: HighsMatrixFormat.colwise),
+        );
+
+        expect(incremental.run(), equals(HighsModelStatus.optimal));
+        expect(oneShot.run(), equals(HighsModelStatus.optimal));
+        expect(incremental.objectiveValue, closeTo(31.2, _tol));
+        expect(
+          incremental.objectiveValue,
+          closeTo(oneShot.objectiveValue, _tol),
+        );
+
+        final incSol = incremental.solution;
+        final refSol = oneShot.solution;
+        _expectVectorCloseTo(incSol.colValue, [2.4, 1.2]);
+        _expectVectorCloseTo(incSol.colValue, refSol.colValue);
+        _expectVectorCloseTo(incSol.rowValue, refSol.rowValue);
+        _expectVectorCloseTo(incSol.colDual!, refSol.colDual!);
+        _expectVectorCloseTo(incSol.rowDual!, refSol.rowDual!);
+      });
+
+      test('incremental cutting plane on knapsack 0-1 MIP', () {
+        final highs = _createHighs();
+        highs.passMip(
+          colCost: [8.0, 5.0, 3.0, 11.0, 7.0],
+          colLower: List.filled(5, 0.0),
+          colUpper: List.filled(5, 1.0),
+          rowLower: [-double.infinity],
+          rowUpper: [11.0],
+          a: Matrix.fromDense([
+            [4.0, 3.0, 1.0, 5.0, 4.0],
+          ]),
+          integrality: List.filled(5, HighsVarType.integer),
+          sense: HighsObjSense.maximize,
+        );
+
+        expect(highs.run(), equals(HighsModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(22.0, _tol));
+        _expectVectorCloseTo(highs.solution.colValue, [
+          1.0,
+          0.0,
+          1.0,
+          1.0,
+          0.0,
+        ]);
+
+        // Add conflict cut forbidding selecting both item 0 and item 3.
+        final cutRow = highs.addRow(
+          upper: 1.0,
+          indices: [0, 3],
+          values: [1.0, 1.0],
+        );
+        expect(cutRow, equals(1));
+
+        expect(highs.run(), equals(HighsModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(21.0, _tol));
+        final sol = highs.solution;
+        _expectIntegral(sol.colValue);
+        _expectVectorCloseTo(sol.colValue, [0.0, 0.0, 1.0, 1.0, 1.0]);
+        // Weight: 1 + 5 + 4 = 10 <= 11; conflict: x0 + x3 = 1 <= 1.
+        _expectVectorCloseTo(sol.rowValue, [10.0, 1.0]);
+        expect(sol.colDual, isNull);
+        expect(sol.rowDual, isNull);
+      });
+    });
   });
 }
