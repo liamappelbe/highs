@@ -39,13 +39,36 @@ class Matrix {
     required this.rows,
     required this.cols,
     required this.format,
-    required this.start,
-    required this.index,
-    required this.value,
-  });
+    required Int32List start,
+    required Int32List index,
+    required Float64List value,
+  }) : start = start.asUnmodifiableView(),
+       index = index.asUnmodifiableView(),
+       value = value.asUnmodifiableView();
 
   /// Number of non-zero entries.
   int get nnz => value.length;
+
+  static void _checkDimensions(int rows, int cols) {
+    if (rows < 0 || cols < 0) {
+      throw ArgumentError('Dimensions must be non-negative.');
+    }
+    checkInt32(rows, 'rows');
+    checkInt32(cols, 'cols');
+  }
+
+  static void _checkFinite(double value) {
+    if (!value.isFinite) {
+      throw ArgumentError.value(
+        value,
+        'value',
+        'Matrix entries must be finite.',
+      );
+    }
+  }
+
+  static int _majorDim(int rows, int cols, HighsMatrixFormat format) =>
+      format == HighsMatrixFormat.colwise ? cols : rows;
 
   static Matrix _fromCompressed({
     required int rows,
@@ -57,9 +80,7 @@ class Matrix {
     required String indicesName,
     required List<double> values,
   }) {
-    if (rows < 0 || cols < 0) {
-      throw ArgumentError('Dimensions must be non-negative.');
-    }
+    _checkDimensions(rows, cols);
     final isColwise = format == HighsMatrixFormat.colwise;
     final majorDim = isColwise ? cols : rows;
     final minorDim = isColwise ? rows : cols;
@@ -74,6 +95,7 @@ class Matrix {
     if (indices.length != values.length) {
       throw ArgumentError('$indicesName and values must have the same length.');
     }
+    checkInt32(values.length, 'nnz');
     if (pointers[0] != 0) {
       throw ArgumentError.value(
         pointers[0],
@@ -97,12 +119,25 @@ class Matrix {
         'Last pointer must equal values.length (${values.length}).',
       );
     }
-    for (var k = 0; k < indices.length; k++) {
-      final idx = indices[k];
-      if (idx < 0 || idx >= minorDim) {
-        throw RangeError(
-          'Index $idx at $indicesName[$k] out of bounds [0, $minorDim).',
-        );
+
+    final seen = <int>{};
+    for (var major = 0; major < majorDim; major++) {
+      seen.clear();
+      final begin = pointers[major];
+      final end = pointers[major + 1];
+      for (var k = begin; k < end; k++) {
+        final idx = indices[k];
+        if (idx < 0 || idx >= minorDim) {
+          throw RangeError(
+            'Index $idx at $indicesName[$k] out of bounds [0, $minorDim).',
+          );
+        }
+        if (!seen.add(idx)) {
+          throw ArgumentError(
+            'Duplicate index $idx in ${isColwise ? 'column' : 'row'} $major.',
+          );
+        }
+        _checkFinite(values[k]);
       }
     }
 
@@ -158,10 +193,8 @@ class Matrix {
     int cols, {
     HighsMatrixFormat format = HighsMatrixFormat.colwise,
   }) {
-    if (rows < 0 || cols < 0) {
-      throw ArgumentError('Dimensions must be non-negative.');
-    }
-    final majorDim = format == HighsMatrixFormat.colwise ? cols : rows;
+    _checkDimensions(rows, cols);
+    final majorDim = _majorDim(rows, cols, format);
     return Matrix._(
       rows: rows,
       cols: cols,
@@ -172,33 +205,6 @@ class Matrix {
     );
   }
 
-  /// Creates an identity matrix of size [n] x [n].
-  factory Matrix.identity(
-    int n, {
-    HighsMatrixFormat format = HighsMatrixFormat.colwise,
-  }) {
-    if (n < 0) {
-      throw ArgumentError('Dimensions must be non-negative.');
-    }
-    final start = Int32List(n + 1);
-    final index = Int32List(n);
-    final value = Float64List(n);
-    for (var i = 0; i < n; i++) {
-      start[i] = i;
-      index[i] = i;
-      value[i] = 1.0;
-    }
-    start[n] = n;
-    return Matrix._(
-      rows: n,
-      cols: n,
-      format: format,
-      start: start,
-      index: index,
-      value: value,
-    );
-  }
-
   /// Creates a [Matrix] from a dense 2D list `matrix[row][col]`.
   factory Matrix.fromDense(
     List<List<double>> matrix, {
@@ -206,6 +212,7 @@ class Matrix {
   }) {
     final rows = matrix.length;
     final cols = rows == 0 ? 0 : matrix[0].length;
+    _checkDimensions(rows, cols);
     for (var r = 1; r < rows; r++) {
       if (matrix[r].length != cols) {
         throw ArgumentError(
@@ -215,7 +222,7 @@ class Matrix {
     }
 
     final isColwise = format == HighsMatrixFormat.colwise;
-    final majorDim = isColwise ? cols : rows;
+    final majorDim = _majorDim(rows, cols, format);
     final minorDim = isColwise ? rows : cols;
     final start = Int32List(majorDim + 1);
     final indices = <int>[];
@@ -225,12 +232,14 @@ class Matrix {
       start[major] = indices.length;
       for (var minor = 0; minor < minorDim; minor++) {
         final val = isColwise ? matrix[minor][major] : matrix[major][minor];
+        _checkFinite(val);
         if (val != 0.0) {
           indices.add(minor);
           values.add(val);
         }
       }
     }
+    checkInt32(indices.length, 'nnz');
     start[majorDim] = indices.length;
 
     return Matrix._(
@@ -248,20 +257,20 @@ class Matrix {
   /// Duplicate entries with the same coordinates are summed, and entries whose
   /// resulting value is zero are dropped.
   ///
-  /// Throws [ArgumentError] if [rows] or [cols] are negative.
-  /// Throws [RangeError] if any triplet coordinates are out of bounds.
+  /// Throws [ArgumentError] if [rows] or [cols] are negative, or if any entry
+  /// is not finite.
+  /// Throws [RangeError] if any dimension exceeds 32-bit `HighsInt` range or
+  /// any triplet coordinates are out of bounds.
   factory Matrix.fromTriplets(
     int rows,
     int cols,
     Iterable<(int row, int col, double value)> triplets, {
     HighsMatrixFormat format = HighsMatrixFormat.colwise,
   }) {
-    if (rows < 0 || cols < 0) {
-      throw ArgumentError('Dimensions must be non-negative.');
-    }
+    _checkDimensions(rows, cols);
 
     final isColwise = format == HighsMatrixFormat.colwise;
-    final majorDim = isColwise ? cols : rows;
+    final majorDim = _majorDim(rows, cols, format);
 
     final entries = <({int major, int minor, double value})>[];
     for (final (row, col, value) in triplets) {
@@ -270,6 +279,7 @@ class Matrix {
           'Index ($row, $col) out of bounds for matrix of size $rows x $cols.',
         );
       }
+      _checkFinite(value);
       entries.add((
         major: isColwise ? col : row,
         minor: isColwise ? row : col,
@@ -283,52 +293,43 @@ class Matrix {
       return a.minor.compareTo(b.minor);
     });
 
-    final merged = <({int major, int minor, double value})>[];
-    for (final entry in entries) {
-      if (merged.isNotEmpty &&
-          merged.last.major == entry.major &&
-          merged.last.minor == entry.minor) {
-        merged.last = (
-          major: entry.major,
-          minor: entry.minor,
-          value: merged.last.value + entry.value,
-        );
-      } else {
-        merged.add(entry);
-      }
-    }
-
-    final nonZero = [
-      for (final entry in merged)
-        if (entry.value != 0.0) entry,
-    ];
-
-    final nnz = nonZero.length;
     final start = Int32List(majorDim + 1);
-    final index = Int32List(nnz);
-    final value = Float64List(nnz);
+    final indices = <int>[];
+    final values = <double>[];
 
-    for (var k = 0; k < nnz; k++) {
-      index[k] = nonZero[k].minor;
-      value[k] = nonZero[k].value;
-    }
-
-    var cursor = 0;
-    for (var major = 0; major < majorDim; major++) {
-      start[major] = cursor;
-      while (cursor < nnz && nonZero[cursor].major == major) {
-        cursor++;
+    var major = 0;
+    var i = 0;
+    while (i < entries.length) {
+      final curMajor = entries[i].major;
+      final curMinor = entries[i].minor;
+      var sum = entries[i].value;
+      i++;
+      while (i < entries.length &&
+          entries[i].major == curMajor &&
+          entries[i].minor == curMinor) {
+        sum += entries[i].value;
+        i++;
       }
+      _checkFinite(sum);
+      if (sum == 0.0) continue;
+      while (major <= curMajor) {
+        start[major++] = indices.length;
+      }
+      indices.add(curMinor);
+      values.add(sum);
     }
-    start[majorDim] = nnz;
+    checkInt32(indices.length, 'nnz');
+    while (major <= majorDim) {
+      start[major++] = indices.length;
+    }
 
     return Matrix._(
       rows: rows,
       cols: cols,
       format: format,
       start: start,
-      index: index,
-      value: value,
+      index: Int32List.fromList(indices),
+      value: Float64List.fromList(values),
     );
   }
 }

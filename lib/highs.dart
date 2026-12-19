@@ -18,4 +18,12 @@ library;
 export 'src/highs.dart';
 export 'src/highs_bindings.g.dart';
 export 'src/matrix.dart';
-export 'src/util.dart';
+export 'src/solution.dart';
+export 'src/util.dart'
+    show
+        HighsException,
+        HighsMatrixFormat,
+        HighsModelStatus,
+        HighsObjSense,
+        HighsSolutionStatus,
+        HighsVarType;

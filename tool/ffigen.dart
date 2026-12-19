@@ -16,7 +16,7 @@ import 'dart:io';
 
 import 'package:ffigen/ffigen.dart';
 
-const String licenseHeader = '''
+const String _licenseHeader = '''
 // Copyright 2026 The Dart package:highs authors
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -36,7 +36,7 @@ Future<void> main() async {
   final packageRoot = Platform.script.resolve('../');
   final srcDir = packageRoot.resolve('src/');
   final highsInclude = packageRoot.resolve('third_party/highs/highs/');
-  final header = srcDir.resolve('highs.h');
+  final header = highsInclude.resolve('interfaces/highs_c_api.h');
   final output = packageRoot.resolve('lib/src/highs_bindings.g.dart');
 
   final generator = FfiGenerator(
@@ -53,7 +53,7 @@ Future<void> main() async {
     output: Output(
       dart: DartOutput(path: output),
       style: const NativeExternalBindings(assetId: 'package:highs/highs.dart'),
-      preamble: licenseHeader,
+      preamble: _licenseHeader,
     ),
     visitors: [
       Visitor(

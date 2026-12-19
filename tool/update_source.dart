@@ -107,11 +107,16 @@ void _pruneExtractedSource(Directory root) {
   }
 }
 
-Future<void> downloadFile(Uri uri, File destination) async {
+Future<void> _downloadFile(Uri uri, File destination) async {
   final client = HttpClient();
   try {
     final response = await (await client.getUrl(uri)).close();
-    assert(response.statusCode == HttpStatus.ok);
+    if (response.statusCode != HttpStatus.ok) {
+      throw HttpException(
+        'Failed to download $uri: HTTP ${response.statusCode}',
+        uri: uri,
+      );
+    }
     await response.pipe(destination.openWrite());
   } finally {
     client.close();
@@ -127,9 +132,7 @@ Future<void> _downloadSource(Directory packageRoot) async {
   print('Updating HiGHS source from: $highsReleaseUrl');
   print('Target directory: ${targetDir.path}');
 
-  if (!thirdPartyDir.existsSync()) {
-    thirdPartyDir.createSync(recursive: true);
-  }
+  thirdPartyDir.createSync(recursive: true);
 
   if (targetDir.existsSync()) {
     print('Deleting existing ${targetDir.path}...');
@@ -141,18 +144,12 @@ Future<void> _downloadSource(Directory packageRoot) async {
 
   try {
     print('Downloading $highsReleaseUrl...');
-    await downloadFile(Uri.parse(highsReleaseUrl), zipFile);
+    await _downloadFile(Uri.parse(highsReleaseUrl), zipFile);
 
     print('Extracting ${zipFile.path}...');
     final stagingDir = thirdPartyDir.createTempSync('.highs_staging_');
     try {
-      final result = await Process.run('unzip', [
-        '-q',
-        zipFile.path,
-        '-d',
-        stagingDir.path,
-      ]);
-      assert(result.exitCode == 0);
+      _runOrThrow('unzip', ['-q', zipFile.path, '-d', stagingDir.path]);
 
       final subdirs = stagingDir.listSync().whereType<Directory>().toList();
       final extractedDir = subdirs.single;
@@ -243,6 +240,11 @@ String _findCompiler() {
   throw StateError('No C++ compiler found (tried c++, clang++, g++).');
 }
 
+void _printUsage(IOSink sink, ArgParser parser) {
+  sink.writeln('Usage: dart run tool/update_source.dart [options]');
+  sink.writeln(parser.usage);
+}
+
 Future<void> main(List<String> args) async {
   final parser = ArgParser()
     ..addFlag(
@@ -275,15 +277,13 @@ Future<void> main(List<String> args) async {
     results = parser.parse(args);
   } on FormatException catch (e) {
     stderr.writeln(e.message);
-    stderr.writeln('Usage: dart run tool/update_source.dart [options]');
-    stderr.writeln(parser.usage);
+    _printUsage(stderr, parser);
     exitCode = 64;
     return;
   }
 
   if (results.flag('help')) {
-    stdout.writeln('Usage: dart run tool/update_source.dart [options]');
-    stdout.writeln(parser.usage);
+    _printUsage(stdout, parser);
     return;
   }
 

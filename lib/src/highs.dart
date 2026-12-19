@@ -19,11 +19,11 @@ import 'package:ffi/ffi.dart';
 
 import 'highs_bindings.g.dart';
 import 'matrix.dart';
+import 'solution.dart';
 import 'util.dart';
 
 part 'info.g.dart';
 part 'options.g.dart';
-part 'solution.dart';
 
 /// High-level wrapper around a native HiGHS optimization instance.
 class Highs implements ffi.Finalizable {
@@ -34,29 +34,38 @@ class Highs implements ffi.Finalizable {
   );
 
   ffi.Pointer<ffi.Void> _pointer;
-  bool _isDisposed = false;
 
   /// Creates a new HiGHS solver instance.
   Highs() : _pointer = Highs_create() {
     if (_pointer == ffi.nullptr) {
       throw StateError('Failed to create HiGHS instance.');
     }
-    _finalizer.attach(this, _pointer, detach: this);
+    try {
+      _finalizer.attach(this, _pointer, detach: this);
+    } catch (_) {
+      Highs_destroy(_pointer);
+      _pointer = ffi.nullptr;
+      rethrow;
+    }
   }
 
   /// Returns the HiGHS library version string.
   static String get version => Highs_version().cast<Utf8>().toDartString();
 
   void _checkNotDisposed() {
-    if (_isDisposed) {
+    if (isDisposed) {
       throw StateError('Cannot use Highs after it has been disposed.');
     }
   }
 
   /// Whether this instance has been disposed.
-  bool get isDisposed => _isDisposed;
+  bool get isDisposed => _pointer == ffi.nullptr;
 
   /// The underlying native HiGHS pointer.
+  ///
+  /// Only valid while this [Highs] instance is alive and not disposed. Because
+  /// [Highs] implements [ffi.Finalizable], keep this instance reachable for the
+  /// duration of any raw FFI calls using this pointer.
   ffi.Pointer<ffi.Void> get pointer {
     _checkNotDisposed();
     return _pointer;
@@ -95,114 +104,126 @@ class Highs implements ffi.Finalizable {
   /// Typed accessors for HiGHS solver options.
   HighsOptions get options => HighsOptions._(this);
 
-  /// Sets a bool-valued option.
-  void setBoolOption(String option, bool value) {
-    final p = pointer;
-    using((arena) {
-      final optionPtr = option.toNativeUtf8(allocator: arena).cast<ffi.Char>();
-      checkStatus(
-        Highs_setBoolOptionValue(p, optionPtr, value ? 1 : 0),
-        'Highs_setBoolOptionValue',
-      );
-    });
-  }
-
-  /// Gets the current value of a bool-valued option.
-  bool getBoolOption(String option) {
+  T _withNativeName<T>(
+    String name,
+    T Function(
+      ffi.Pointer<ffi.Void> ptr,
+      Arena arena,
+      ffi.Pointer<ffi.Char> namePtr,
+    )
+    fn,
+  ) {
     final p = pointer;
     return using((arena) {
-      final optionPtr = option.toNativeUtf8(allocator: arena).cast<ffi.Char>();
-      final valuePtr = arena<HighsInt>();
-      checkStatus(
-        Highs_getBoolOptionValue(p, optionPtr, valuePtr),
-        'Highs_getBoolOptionValue',
-      );
-      return valuePtr.value != 0;
+      final namePtr = name.toNativeUtf8(allocator: arena).cast<ffi.Char>();
+      return fn(p, arena, namePtr);
     });
   }
 
-  /// Sets an int-valued option.
-  void setIntOption(String option, int value) {
-    final p = pointer;
-    using((arena) {
-      final optionPtr = option.toNativeUtf8(allocator: arena).cast<ffi.Char>();
-      checkStatus(
+  void _setBoolOption(String option, bool value) => _withNativeName(
+    option,
+    (p, _, optionPtr) => checkStatus(
+      Highs_setBoolOptionValue(p, optionPtr, value ? 1 : 0),
+      'Highs_setBoolOptionValue',
+    ),
+  );
+
+  bool _getBoolOption(String option) =>
+      _withNativeName(option, (p, arena, optionPtr) {
+        final valuePtr = arena<HighsInt>();
+        checkStatus(
+          Highs_getBoolOptionValue(p, optionPtr, valuePtr),
+          'Highs_getBoolOptionValue',
+        );
+        return valuePtr.value != 0;
+      });
+
+  void _setIntOption(String option, int value) {
+    checkInt32(value, 'value');
+    _withNativeName(
+      option,
+      (p, _, optionPtr) => checkStatus(
         Highs_setIntOptionValue(p, optionPtr, value),
         'Highs_setIntOptionValue',
-      );
-    });
+      ),
+    );
   }
 
-  /// Gets the current value of an int-valued option.
-  int getIntOption(String option) {
-    final p = pointer;
-    return using((arena) {
-      final optionPtr = option.toNativeUtf8(allocator: arena).cast<ffi.Char>();
-      final valuePtr = arena<HighsInt>();
-      checkStatus(
-        Highs_getIntOptionValue(p, optionPtr, valuePtr),
-        'Highs_getIntOptionValue',
-      );
-      return valuePtr.value;
-    });
-  }
+  int _getIntOption(String option) =>
+      _withNativeName(option, (p, arena, optionPtr) {
+        final valuePtr = arena<HighsInt>();
+        checkStatus(
+          Highs_getIntOptionValue(p, optionPtr, valuePtr),
+          'Highs_getIntOptionValue',
+        );
+        return valuePtr.value;
+      });
 
-  /// Sets a double-valued option.
-  void setDoubleOption(String option, double value) {
-    final p = pointer;
-    using((arena) {
-      final optionPtr = option.toNativeUtf8(allocator: arena).cast<ffi.Char>();
-      checkStatus(
+  void _setDoubleOption(String option, double value) {
+    if (value.isNaN) {
+      throw ArgumentError.value(
+        value,
+        'value',
+        'Option value must not be NaN.',
+      );
+    }
+    _withNativeName(
+      option,
+      (p, _, optionPtr) => checkStatus(
         Highs_setDoubleOptionValue(p, optionPtr, value),
         'Highs_setDoubleOptionValue',
-      );
-    });
+      ),
+    );
   }
 
-  /// Gets the current value of a double-valued option.
-  double getDoubleOption(String option) {
-    final p = pointer;
-    return using((arena) {
-      final optionPtr = option.toNativeUtf8(allocator: arena).cast<ffi.Char>();
-      final valuePtr = arena<ffi.Double>();
-      checkStatus(
-        Highs_getDoubleOptionValue(p, optionPtr, valuePtr),
-        'Highs_getDoubleOptionValue',
-      );
-      return valuePtr.value;
-    });
-  }
+  double _getDoubleOption(String option) =>
+      _withNativeName(option, (p, arena, optionPtr) {
+        final valuePtr = arena<ffi.Double>();
+        checkStatus(
+          Highs_getDoubleOptionValue(p, optionPtr, valuePtr),
+          'Highs_getDoubleOptionValue',
+        );
+        return valuePtr.value;
+      });
 
-  /// Sets a string-valued option.
-  void setStringOption(String option, String value) {
-    final p = pointer;
-    using((arena) {
-      final optionPtr = option.toNativeUtf8(allocator: arena).cast<ffi.Char>();
-      final valuePtr = value.toNativeUtf8(allocator: arena).cast<ffi.Char>();
-      checkStatus(
-        Highs_setStringOptionValue(p, optionPtr, valuePtr),
-        'Highs_setStringOptionValue',
-      );
-    });
-  }
+  void _setStringOption(String option, String value) =>
+      _withNativeName(option, (p, arena, optionPtr) {
+        final valuePtr = toNativeCString(
+          arena,
+          value,
+          name: 'value',
+          maxBytes: kHighsMaximumStringLength - 1,
+        );
+        checkStatus(
+          Highs_setStringOptionValue(p, optionPtr, valuePtr),
+          'Highs_setStringOptionValue',
+        );
+      });
 
-  /// Gets the current value of a string-valued option.
-  String getStringOption(String option) {
-    final p = pointer;
-    return using((arena) {
-      final optionPtr = option.toNativeUtf8(allocator: arena).cast<ffi.Char>();
-      final valuePtr = arena<ffi.Char>(kHighsMaximumStringLength);
-      checkStatus(
-        Highs_getStringOptionValue(p, optionPtr, valuePtr),
-        'Highs_getStringOptionValue',
-      );
-      return valuePtr.cast<Utf8>().toDartString();
-    });
-  }
+  String _getStringOption(String option) =>
+      _withNativeName(option, (p, arena, optionPtr) {
+        final valuePtr = arena<ffi.Char>(kHighsMaximumStringLength);
+        checkStatus(
+          Highs_getStringOptionValue(p, optionPtr, valuePtr),
+          'Highs_getStringOptionValue',
+        );
+        return valuePtr.cast<Utf8>().toDartString();
+      });
 
-  /// Resets all options to their default values.
-  void resetOptions() {
+  void _resetOptions() {
     checkStatus(Highs_resetOptions(pointer), 'Highs_resetOptions');
+  }
+
+  static void _checkNoNaN(List<double> list, String name) {
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].isNaN) {
+        throw ArgumentError.value(
+          list[i],
+          '$name[$i]',
+          'Value must not be NaN.',
+        );
+      }
+    }
   }
 
   void _passModel({
@@ -217,6 +238,9 @@ class Highs implements ffi.Finalizable {
     List<HighsVarType>? integrality,
   }) {
     final p = pointer;
+    if (!offset.isFinite) {
+      throw ArgumentError.value(offset, 'offset', 'Offset must be finite.');
+    }
     final numCol = a.cols;
     final numRow = a.rows;
     checkLength(colCost.length, numCol, 'colCost');
@@ -224,6 +248,11 @@ class Highs implements ffi.Finalizable {
     checkLength(colUpper.length, numCol, 'colUpper');
     checkLength(rowLower.length, numRow, 'rowLower');
     checkLength(rowUpper.length, numRow, 'rowUpper');
+    _checkNoNaN(colCost, 'colCost');
+    _checkNoNaN(colLower, 'colLower');
+    _checkNoNaN(colUpper, 'colUpper');
+    _checkNoNaN(rowLower, 'rowLower');
+    _checkNoNaN(rowUpper, 'rowUpper');
     if (integrality != null) {
       checkLength(integrality.length, numCol, 'integrality');
     }
@@ -288,7 +317,14 @@ class Highs implements ffi.Finalizable {
     });
   }
 
-  /// Passes a linear program (LP) to HiGHS.
+  /// Passes a linear program (LP) to HiGHS:
+  ///
+  ///     min/max  colCost^T * x + offset
+  ///     s.t.     rowLower <= a * x <= rowUpper
+  ///              colLower <= x <= colUpper
+  ///
+  /// Use [double.infinity] and `-double.infinity` directly for unbounded
+  /// variable or constraint limits.
   void passLp({
     required List<double> colCost,
     required List<double> colLower,
@@ -309,7 +345,15 @@ class Highs implements ffi.Finalizable {
     offset: offset,
   );
 
-  /// Passes a mixed-integer linear program (MIP) to HiGHS.
+  /// Passes a mixed-integer linear program (MIP) to HiGHS:
+  ///
+  ///     min/max  colCost^T * x + offset
+  ///     s.t.     rowLower <= a * x <= rowUpper
+  ///              colLower <= x <= colUpper
+  ///              x_j satisfies integrality[j]
+  ///
+  /// Use [double.infinity] and `-double.infinity` directly for unbounded
+  /// variable or constraint limits.
   void passMip({
     required List<double> colCost,
     required List<double> colLower,
@@ -345,9 +389,15 @@ class Highs implements ffi.Finalizable {
   /// The objective value of the incumbent solution.
   double get objectiveValue => Highs_getObjectiveValue(pointer);
 
-  /// The primal and dual solution vectors for the incumbent model.
+  /// Returns a snapshot copy of the primal and (when available) dual solution
+  /// vectors for the incumbent model.
+  ///
+  /// Throws a [HighsException] when no primal solution is available (for
+  /// example, before [run] has been called or on an infeasible model without a
+  /// primal solution).
   HighsSolution get solution {
     final p = pointer;
+    final hasDual = info.dualSolutionStatus != HighsSolutionStatus.none;
     final nCol = Highs_getNumCol(p);
     final nRow = Highs_getNumRow(p);
     return using((arena) {
@@ -357,18 +407,18 @@ class Highs implements ffi.Finalizable {
           n > 0 ? Float64List.fromList(ptr.asTypedList(n)) : Float64List(0);
 
       final colValuePtr = alloc(nCol);
-      final colDualPtr = alloc(nCol);
+      final colDualPtr = hasDual ? alloc(nCol) : ffi.nullptr;
       final rowValuePtr = alloc(nRow);
-      final rowDualPtr = alloc(nRow);
+      final rowDualPtr = hasDual ? alloc(nRow) : ffi.nullptr;
       checkStatus(
         Highs_getSolution(p, colValuePtr, colDualPtr, rowValuePtr, rowDualPtr),
         'Highs_getSolution',
       );
       return HighsSolution(
         colValue: copy(colValuePtr, nCol),
-        colDual: copy(colDualPtr, nCol),
+        colDual: hasDual ? copy(colDualPtr, nCol) : null,
         rowValue: copy(rowValuePtr, nRow),
-        rowDual: copy(rowDualPtr, nRow),
+        rowDual: hasDual ? copy(rowDualPtr, nRow) : null,
       );
     });
   }
@@ -376,56 +426,42 @@ class Highs implements ffi.Finalizable {
   /// Typed read-only accessors for HiGHS solver info.
   HighsInfo get info => HighsInfo._(this);
 
-  /// Gets an int-valued info item (e.g. `'simplex_iteration_count'`).
-  int getIntInfo(String info) {
-    final p = pointer;
-    return using((arena) {
-      final infoPtr = info.toNativeUtf8(allocator: arena).cast<ffi.Char>();
-      final valuePtr = arena<HighsInt>();
-      checkStatus(
-        Highs_getIntInfoValue(p, infoPtr, valuePtr),
-        'Highs_getIntInfoValue',
-      );
-      return valuePtr.value;
-    });
-  }
+  int _getIntInfo(String info) => _withNativeName(info, (p, arena, infoPtr) {
+    final valuePtr = arena<HighsInt>();
+    checkStatus(
+      Highs_getIntInfoValue(p, infoPtr, valuePtr),
+      'Highs_getIntInfoValue',
+    );
+    return valuePtr.value;
+  });
 
-  /// Gets a double-valued info item (e.g. `'mip_gap'`).
-  double getDoubleInfo(String info) {
-    final p = pointer;
-    return using((arena) {
-      final infoPtr = info.toNativeUtf8(allocator: arena).cast<ffi.Char>();
-      final valuePtr = arena<ffi.Double>();
-      checkStatus(
-        Highs_getDoubleInfoValue(p, infoPtr, valuePtr),
-        'Highs_getDoubleInfoValue',
-      );
-      return valuePtr.value;
-    });
-  }
+  double _getDoubleInfo(String info) =>
+      _withNativeName(info, (p, arena, infoPtr) {
+        final valuePtr = arena<ffi.Double>();
+        checkStatus(
+          Highs_getDoubleInfoValue(p, infoPtr, valuePtr),
+          'Highs_getDoubleInfoValue',
+        );
+        return valuePtr.value;
+      });
 
-  /// Gets an int64-valued info item (e.g. `'mip_node_count'`).
-  int getInt64Info(String info) {
-    final p = pointer;
-    return using((arena) {
-      final infoPtr = info.toNativeUtf8(allocator: arena).cast<ffi.Char>();
-      final valuePtr = arena<ffi.Int64>();
-      checkStatus(
-        Highs_getInt64InfoValue(p, infoPtr, valuePtr),
-        'Highs_getInt64InfoValue',
-      );
-      return valuePtr.value;
-    });
-  }
+  int _getInt64Info(String info) => _withNativeName(info, (p, arena, infoPtr) {
+    final valuePtr = arena<ffi.Int64>();
+    checkStatus(
+      Highs_getInt64InfoValue(p, infoPtr, valuePtr),
+      'Highs_getInt64InfoValue',
+    );
+    return valuePtr.value;
+  });
 
   /// Releases native HiGHS resources.
   ///
   /// Safe to call multiple times.
   void dispose() {
-    if (_isDisposed) return;
-    _isDisposed = true;
-    _finalizer.detach(this);
-    Highs_destroy(_pointer);
+    if (isDisposed) return;
+    final p = _pointer;
     _pointer = ffi.nullptr;
+    _finalizer.detach(this);
+    Highs_destroy(p);
   }
 }

@@ -20,15 +20,11 @@ import 'package:native_toolchain_cmake/native_toolchain_cmake.dart';
 /// Builds the HiGHS C++ library using CMake.
 Future<void> runBuild(BuildInput input, BuildOutputBuilder output) async {
   final packageName = input.packageName;
-  final targetOS = input.config.code.targetOS;
-  final targetArchitecture = input.config.code.targetArchitecture;
-  final iOSSdk = targetOS == OS.iOS
-      ? input.config.code.iOS.targetSdk.type
-      : null;
+  final codeConfig = input.config.code;
   final targetName = createTargetName(
-    targetOS.name,
-    targetArchitecture.name,
-    iOSSdk,
+    codeConfig.targetOS,
+    codeConfig.targetArchitecture,
+    iOSSdkFor(codeConfig),
   );
   final sourceDir = input.packageRoot.resolve('third_party/highs/');
   final buildDir = input.outputDirectory.resolve('$targetName/');
@@ -52,6 +48,7 @@ Future<void> runBuild(BuildInput input, BuildOutputBuilder output) async {
       'FORTRAN': 'OFF',
       'CSHARP': 'OFF',
       'HIGHSINT64': 'OFF',
+      'HIPO': 'OFF',
       'CMAKE_INSTALL_PREFIX': installDir.toFilePath(),
       'CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS': 'ON',
     },
@@ -72,13 +69,21 @@ Future<void> runBuild(BuildInput input, BuildOutputBuilder output) async {
   );
 }
 
+/// Returns the target [IOSSdk] for [codeConfig] when targeting iOS, or `null`.
+IOSSdk? iOSSdkFor(CodeConfig codeConfig) =>
+    codeConfig.targetOS == OS.iOS ? codeConfig.iOS.targetSdk : null;
+
 /// Creates a target name based on the OS, architecture, and iOS SDK.
 ///
 /// For example, `highs_ios_arm64_iphonesimulator` or `highs_windows_x64`.
-String createTargetName(String osString, String architecture, String? iOSSdk) {
-  var targetName = 'highs_${osString}_$architecture';
+String createTargetName(
+  OS targetOS,
+  Architecture targetArchitecture,
+  IOSSdk? iOSSdk,
+) {
+  var targetName = 'highs_${targetOS.name}_${targetArchitecture.name}';
   if (iOSSdk != null) {
-    targetName += '_$iOSSdk';
+    targetName += '_${iOSSdk.type}';
   }
   return targetName;
 }
@@ -89,5 +94,15 @@ String targetFileName(
   Architecture targetArchitecture,
   IOSSdk? iOSSdk,
 ) => targetOS.dylibFileName(
-  createTargetName(targetOS.name, targetArchitecture.name, iOSSdk?.type),
+  createTargetName(targetOS, targetArchitecture, iOSSdk),
+);
+
+/// Returns the `prebuilt/` asset [Uri] for the given target.
+Uri prebuiltAssetUri(
+  Uri packageRoot,
+  OS targetOS,
+  Architecture targetArchitecture,
+  IOSSdk? iOSSdk,
+) => packageRoot.resolve(
+  'prebuilt/${targetFileName(targetOS, targetArchitecture, iOSSdk)}',
 );

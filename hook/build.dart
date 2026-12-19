@@ -23,11 +23,13 @@ void main(List<String> args) async {
     if (!input.config.buildCodeAssets) return;
 
     final localBuild = input.userDefines['local_build'] as bool? ?? false;
-    final targetOS = input.config.code.targetOS;
-    final targetArchitecture = input.config.code.targetArchitecture;
-    final iOSSdk = targetOS == OS.iOS ? input.config.code.iOS.targetSdk : null;
-    final fileName = targetFileName(targetOS, targetArchitecture, iOSSdk);
-    final assetUri = input.packageRoot.resolve('prebuilt/$fileName');
+    final codeConfig = input.config.code;
+    final assetUri = prebuiltAssetUri(
+      input.packageRoot,
+      codeConfig.targetOS,
+      codeConfig.targetArchitecture,
+      iOSSdkFor(codeConfig),
+    );
     final assetFile = File.fromUri(assetUri);
 
     if (localBuild || !assetFile.existsSync()) {

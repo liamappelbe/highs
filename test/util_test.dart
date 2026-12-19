@@ -16,6 +16,7 @@ import 'dart:ffi' as ffi;
 
 import 'package:ffi/ffi.dart';
 import 'package:highs/highs.dart';
+import 'package:highs/src/util.dart';
 import 'package:test/test.dart';
 
 void _expectEnumRoundTrip<T extends Enum>(
@@ -39,17 +40,11 @@ void main() {
       expect(ex.toString(), contains('HighsException'));
       expect(ex.toString(), contains('solve failed'));
       expect(ex.toString(), contains('$kHighsStatusError'));
-
-      final defaultMsg = HighsException(kHighsStatusError);
-      expect(defaultMsg.message, isNotEmpty);
-      expect(defaultMsg.toString(), contains(defaultMsg.message));
     });
   });
 
   group('checkStatus', () {
     test('allows kHighsStatusOk and kHighsStatusWarning', () {
-      expect(() => checkStatus(kHighsStatusOk), returnsNormally);
-      expect(() => checkStatus(kHighsStatusWarning), returnsNormally);
       expect(() => checkStatus(kHighsStatusOk, 'Highs_run'), returnsNormally);
       expect(
         () => checkStatus(kHighsStatusWarning, 'Highs_run'),
@@ -57,17 +52,7 @@ void main() {
       );
     });
 
-    test('throws HighsException on kHighsStatusError', () {
-      expect(
-        () => checkStatus(kHighsStatusError),
-        throwsA(
-          isA<HighsException>().having(
-            (e) => e.status,
-            'status',
-            kHighsStatusError,
-          ),
-        ),
-      );
+    test('throws HighsException on error or unknown status', () {
       expect(
         () => checkStatus(kHighsStatusError, 'Highs_run'),
         throwsA(
@@ -76,48 +61,74 @@ void main() {
               .having((e) => e.message, 'message', contains('Highs_run')),
         ),
       );
+      expect(
+        () => checkStatus(42, 'Highs_run'),
+        throwsA(
+          isA<HighsException>()
+              .having((e) => e.status, 'status', 42)
+              .having((e) => e.message, 'message', contains('Highs_run')),
+        ),
+      );
+    });
+  });
+
+  group('checkInt32', () {
+    test('accepts 32-bit signed int boundaries', () {
+      expect(() => checkInt32(0), returnsNormally);
+      expect(() => checkInt32(-0x80000000), returnsNormally);
+      expect(() => checkInt32(0x7fffffff), returnsNormally);
+    });
+
+    test('throws RangeError outside signed 32-bit range', () {
+      expect(() => checkInt32(-0x80000001, 'v'), throwsRangeError);
+      expect(() => checkInt32(0x80000000, 'v'), throwsRangeError);
+    });
+  });
+
+  group('toNativeCString', () {
+    test('encodes ASCII and multi-byte UTF-8 strings', () {
+      using((arena) {
+        final ascii = toNativeCString(arena, 'hello', maxBytes: 5);
+        expect(ascii.cast<Utf8>().toDartString(), equals('hello'));
+
+        // 'é' is 2 UTF-8 bytes; '€' is 3 UTF-8 bytes (total 5 bytes).
+        final utf8Str = toNativeCString(arena, 'é€', maxBytes: 5);
+        expect(utf8Str.cast<Utf8>().toDartString(), equals('é€'));
+      });
+    });
+
+    test('rejects embedded NUL characters', () {
+      using((arena) {
+        expect(
+          () => toNativeCString(arena, 'abc\u0000def', name: 's'),
+          throwsArgumentError,
+        );
+      });
+    });
+
+    test('rejects strings exceeding maxBytes in UTF-8', () {
+      using((arena) {
+        expect(
+          () => toNativeCString(arena, 'abcdef', name: 's', maxBytes: 5),
+          throwsArgumentError,
+        );
+        // 2 code units, 6 UTF-8 bytes > 5.
+        expect(
+          () => toNativeCString(arena, '€€', name: 's', maxBytes: 5),
+          throwsArgumentError,
+        );
+      });
     });
   });
 
   group('Enums', () {
-    test('HighsStatus round-trips and rejects invalid values', () {
-      _expectEnumRoundTrip(
-        HighsStatus.values,
-        (e) => e.value,
-        HighsStatus.fromValue,
-      );
-    });
-
     test('HighsModelStatus round-trips and rejects invalid values', () {
       expect(HighsModelStatus.values, hasLength(20));
+      expect(HighsModelStatus.notSet.value, equals(kHighsModelStatusNotset));
       _expectEnumRoundTrip(
         HighsModelStatus.values,
         (e) => e.value,
         HighsModelStatus.fromValue,
-      );
-    });
-
-    test('HighsObjSense round-trips and rejects invalid values', () {
-      _expectEnumRoundTrip(
-        HighsObjSense.values,
-        (e) => e.value,
-        HighsObjSense.fromValue,
-      );
-    });
-
-    test('HighsVarType round-trips and rejects invalid values', () {
-      _expectEnumRoundTrip(
-        HighsVarType.values,
-        (e) => e.value,
-        HighsVarType.fromValue,
-      );
-    });
-
-    test('HighsMatrixFormat round-trips and rejects invalid values', () {
-      _expectEnumRoundTrip(
-        HighsMatrixFormat.values,
-        (e) => e.value,
-        HighsMatrixFormat.fromValue,
       );
     });
 
@@ -176,6 +187,13 @@ void main() {
         expect(intPtr[1], equals(-20));
         expect(intPtr[2], equals(0));
         expect(intPtr[3], equals(30));
+      });
+    });
+
+    test('copyIntList rejects values outside 32-bit int range', () {
+      using((arena) {
+        expect(() => copyIntList(arena, [0x80000000]), throwsRangeError);
+        expect(() => copyIntList(arena, [-0x80000001]), throwsRangeError);
       });
     });
   });

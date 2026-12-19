@@ -1,0 +1,1101 @@
+// Copyright 2026 The Dart package:highs authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import 'dart:ffi' as ffi;
+
+import 'package:ffi/ffi.dart';
+import 'package:highs/highs.dart';
+import 'package:test/test.dart';
+
+const double _tol = 1e-6;
+
+Highs _createHighs() {
+  final highs = Highs();
+  addTearDown(highs.dispose);
+  highs.options.outputFlag = false;
+  return highs;
+}
+
+void _expectVectorCloseTo(
+  List<double> actual,
+  List<double> expected, {
+  double tol = _tol,
+}) {
+  expect(actual, hasLength(expected.length));
+  for (var i = 0; i < expected.length; i++) {
+    expect(actual[i], closeTo(expected[i], tol), reason: 'index $i');
+  }
+}
+
+void _expectIntegral(List<double> values, {double tol = _tol}) {
+  for (var i = 0; i < values.length; i++) {
+    expect(
+      (values[i] - values[i].roundToDouble()).abs(),
+      lessThanOrEqualTo(tol),
+      reason: 'variable $i = ${values[i]} is not integral',
+    );
+  }
+}
+
+/// Verifies primal feasibility, objective consistency, dual feasibility,
+/// strong duality, and complementary slackness for an optimal LP solution.
+void _expectLpKktInvariants({
+  required List<double> colCost,
+  required List<double> colLower,
+  required List<double> colUpper,
+  required List<double> rowLower,
+  required List<double> rowUpper,
+  required List<List<double>> denseA,
+  required HighsObjSense sense,
+  required double offset,
+  required double objectiveValue,
+  required HighsSolution sol,
+  double tol = 1e-5,
+}) {
+  final nCol = colCost.length;
+  final nRow = rowLower.length;
+  final x = sol.colValue;
+  final rowVal = sol.rowValue;
+  final colDual = sol.colDual!;
+  final rowDual = sol.rowDual!;
+
+  // Objective value matches c^T x + offset.
+  var cx = 0.0;
+  for (var j = 0; j < nCol; j++) {
+    cx += colCost[j] * x[j];
+  }
+  expect(cx + offset, closeTo(objectiveValue, tol));
+
+  // Primal column bounds and row activity A*x.
+  for (var j = 0; j < nCol; j++) {
+    expect(x[j], greaterThanOrEqualTo(colLower[j] - tol));
+    expect(x[j], lessThanOrEqualTo(colUpper[j] + tol));
+  }
+  for (var i = 0; i < nRow; i++) {
+    var ax = 0.0;
+    for (var j = 0; j < nCol; j++) {
+      ax += denseA[i][j] * x[j];
+    }
+    expect(rowVal[i], closeTo(ax, tol));
+    expect(ax, greaterThanOrEqualTo(rowLower[i] - tol));
+    expect(ax, lessThanOrEqualTo(rowUpper[i] + tol));
+  }
+
+  // Dual stationarity: A^T y + z = c.
+  for (var j = 0; j < nCol; j++) {
+    var aty = 0.0;
+    for (var i = 0; i < nRow; i++) {
+      aty += denseA[i][j] * rowDual[i];
+    }
+    expect(aty + colDual[j], closeTo(colCost[j], tol));
+  }
+
+  // Dual feasibility sign and complementary slackness.
+  final sign = sense == HighsObjSense.minimize ? 1.0 : -1.0;
+  for (var i = 0; i < nRow; i++) {
+    final atLower = (rowVal[i] - rowLower[i]).abs() <= tol;
+    final atUpper = (rowVal[i] - rowUpper[i]).abs() <= tol;
+    if (!atLower && !atUpper) {
+      expect(rowDual[i], closeTo(0.0, tol));
+    } else if (atLower && !atUpper) {
+      expect(sign * rowDual[i], greaterThanOrEqualTo(-tol));
+    } else if (atUpper && !atLower) {
+      expect(sign * rowDual[i], lessThanOrEqualTo(tol));
+    }
+  }
+  for (var j = 0; j < nCol; j++) {
+    final atLower = (x[j] - colLower[j]).abs() <= tol;
+    final atUpper = (x[j] - colUpper[j]).abs() <= tol;
+    if (!atLower && !atUpper) {
+      expect(colDual[j], closeTo(0.0, tol));
+    } else if (atLower && !atUpper) {
+      expect(sign * colDual[j], greaterThanOrEqualTo(-tol));
+    } else if (atUpper && !atLower) {
+      expect(sign * colDual[j], lessThanOrEqualTo(tol));
+    }
+  }
+
+  // Strong duality: c^T x = y^T (A x) + z^T x.
+  var dualObj = 0.0;
+  for (var i = 0; i < nRow; i++) {
+    dualObj += rowDual[i] * rowVal[i];
+  }
+  for (var j = 0; j < nCol; j++) {
+    dualObj += colDual[j] * x[j];
+  }
+  expect(dualObj, closeTo(cx, tol));
+}
+
+/// Canonical model from upstream `call_highs_from_c.c` / `call_highs_from_cpp.cpp`.
+const _canonicalDenseA = [
+  [0.0, 1.0],
+  [1.0, 2.0],
+  [3.0, 2.0],
+];
+const _canonicalColCost = [1.0, 1.0];
+const _canonicalColLower = [0.0, 1.0];
+const _canonicalColUpper = [4.0, double.infinity];
+const _canonicalRowLower = [-double.infinity, 5.0, 6.0];
+const _canonicalRowUpper = [7.0, 15.0, double.infinity];
+const _canonicalOffset = 3.0;
+
+void _passCanonicalModel(
+  Highs highs, {
+  HighsObjSense sense = HighsObjSense.minimize,
+  HighsMatrixFormat format = HighsMatrixFormat.colwise,
+  List<HighsVarType>? integrality,
+}) {
+  final a = Matrix.fromDense(_canonicalDenseA, format: format);
+  if (integrality == null) {
+    highs.passLp(
+      colCost: _canonicalColCost,
+      colLower: _canonicalColLower,
+      colUpper: _canonicalColUpper,
+      rowLower: _canonicalRowLower,
+      rowUpper: _canonicalRowUpper,
+      a: a,
+      sense: sense,
+      offset: _canonicalOffset,
+    );
+  } else {
+    highs.passMip(
+      colCost: _canonicalColCost,
+      colLower: _canonicalColLower,
+      colUpper: _canonicalColUpper,
+      rowLower: _canonicalRowLower,
+      rowUpper: _canonicalRowUpper,
+      a: a,
+      integrality: integrality,
+      sense: sense,
+      offset: _canonicalOffset,
+    );
+  }
+}
+
+void main() {
+  group('Upstream HiGHS examples', () {
+    group('call_highs_from_c / call_highs_from_cpp canonical model', () {
+      test('LP minimize', () {
+        final highs = _createHighs();
+        _passCanonicalModel(highs, sense: HighsObjSense.minimize);
+
+        expect(highs.run(), equals(HighsModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(5.75, _tol));
+
+        final sol = highs.solution;
+        _expectVectorCloseTo(sol.colValue, [0.5, 2.25]);
+        _expectVectorCloseTo(sol.rowValue, [2.25, 5.0, 6.0]);
+        _expectVectorCloseTo(sol.colDual!, [0.0, 0.0]);
+        _expectVectorCloseTo(sol.rowDual!, [0.0, 0.25, 0.25]);
+        expect(
+          highs.info.primalSolutionStatus,
+          equals(HighsSolutionStatus.feasible),
+        );
+        expect(
+          highs.info.dualSolutionStatus,
+          equals(HighsSolutionStatus.feasible),
+        );
+      });
+
+      test('LP maximize', () {
+        final highs = _createHighs();
+        _passCanonicalModel(highs, sense: HighsObjSense.maximize);
+
+        expect(highs.run(), equals(HighsModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(12.5, _tol));
+
+        final sol = highs.solution;
+        _expectVectorCloseTo(sol.colValue, [4.0, 5.5]);
+        _expectVectorCloseTo(sol.rowValue, [5.5, 15.0, 23.0]);
+        _expectVectorCloseTo(sol.colDual!, [0.5, 0.0]);
+        _expectVectorCloseTo(sol.rowDual!, [0.0, 0.5, 0.0]);
+      });
+
+      test('MIP maximize', () {
+        final highs = _createHighs();
+        _passCanonicalModel(
+          highs,
+          sense: HighsObjSense.maximize,
+          integrality: [HighsVarType.integer, HighsVarType.integer],
+        );
+
+        expect(highs.run(), equals(HighsModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(12.0, _tol));
+
+        final sol = highs.solution;
+        _expectIntegral(sol.colValue);
+        expect(
+          sol.colValue[0] + sol.colValue[1] + _canonicalOffset,
+          closeTo(12.0, _tol),
+        );
+        expect(sol.colDual, isNull);
+        expect(sol.rowDual, isNull);
+        expect(highs.info.dualSolutionStatus, equals(HighsSolutionStatus.none));
+      });
+
+      test('MIP minimize', () {
+        final highs = _createHighs();
+        _passCanonicalModel(
+          highs,
+          sense: HighsObjSense.minimize,
+          integrality: [HighsVarType.integer, HighsVarType.integer],
+        );
+
+        expect(highs.run(), equals(HighsModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(6.0, _tol));
+
+        final sol = highs.solution;
+        _expectIntegral(sol.colValue);
+        expect(
+          sol.colValue[0] + sol.colValue[1] + _canonicalOffset,
+          closeTo(6.0, _tol),
+        );
+        expect(sol.colDual, isNull);
+        expect(sol.rowDual, isNull);
+      });
+    });
+
+    test('call_highs_from_python blending LP', () {
+      final highs = _createHighs();
+      final a = Matrix.fromDense([
+        [0.3, 0.5],
+        [0.7, 0.5],
+      ]);
+
+      highs.passLp(
+        colCost: [8.0, 10.0],
+        colLower: [0.0, 0.0],
+        colUpper: [double.infinity, double.infinity],
+        rowLower: [-double.infinity, -double.infinity],
+        rowUpper: [120.0, 210.0],
+        a: a,
+        sense: HighsObjSense.maximize,
+      );
+
+      expect(highs.run(), equals(HighsModelStatus.optimal));
+      expect(highs.objectiveValue, closeTo(2850.0, _tol));
+
+      final sol = highs.solution;
+      _expectVectorCloseTo(sol.colValue, [225.0, 105.0]);
+      _expectVectorCloseTo(sol.rowValue, [120.0, 210.0]);
+      _expectVectorCloseTo(sol.colDual!, [0.0, 0.0]);
+      _expectVectorCloseTo(sol.rowDual!, [15.0, 5.0]);
+    });
+
+    test('chip0 / chip furniture LP', () {
+      final highs = _createHighs();
+      final a = Matrix.fromDense([
+        [1.0, 2.0],
+        [1.0, 4.0],
+      ]);
+
+      highs.passLp(
+        colCost: [10.0, 25.0],
+        colLower: [0.0, 0.0],
+        colUpper: [double.infinity, double.infinity],
+        rowLower: [-double.infinity, -double.infinity],
+        rowUpper: [80.0, 120.0],
+        a: a,
+        sense: HighsObjSense.maximize,
+      );
+
+      expect(highs.run(), equals(HighsModelStatus.optimal));
+      expect(highs.objectiveValue, closeTo(900.0, _tol));
+
+      final sol = highs.solution;
+      _expectVectorCloseTo(sol.colValue, [40.0, 20.0]);
+      _expectVectorCloseTo(sol.rowValue, [80.0, 120.0]);
+      _expectVectorCloseTo(sol.colDual!, [0.0, 0.0]);
+      _expectVectorCloseTo(sol.rowDual!, [7.5, 2.5]);
+    });
+
+    group('distillation LP and MIP', () {
+      const denseA = [
+        [2.0, 2.0],
+        [3.0, 4.0],
+        [2.0, 1.0],
+      ];
+      const colCost = [8.0, 10.0];
+      const colLower = [0.0, 0.0];
+      const colUpper = [double.infinity, double.infinity];
+      const rowLower = [7.0, 12.0, 6.0];
+      const rowUpper = [double.infinity, double.infinity, double.infinity];
+
+      test('LP relaxation', () {
+        final highs = _createHighs();
+        highs.passLp(
+          colCost: colCost,
+          colLower: colLower,
+          colUpper: colUpper,
+          rowLower: rowLower,
+          rowUpper: rowUpper,
+          a: Matrix.fromDense(denseA),
+        );
+
+        expect(highs.run(), equals(HighsModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(31.2, _tol));
+
+        final sol = highs.solution;
+        _expectVectorCloseTo(sol.colValue, [2.4, 1.2]);
+        _expectVectorCloseTo(sol.rowValue, [7.2, 12.0, 6.0]);
+        _expectVectorCloseTo(sol.colDual!, [0.0, 0.0]);
+        _expectVectorCloseTo(sol.rowDual!, [0.0, 2.4, 0.4]);
+      });
+
+      test('integer MIP', () {
+        final highs = _createHighs();
+        highs.passMip(
+          colCost: colCost,
+          colLower: colLower,
+          colUpper: colUpper,
+          rowLower: rowLower,
+          rowUpper: rowUpper,
+          a: Matrix.fromDense(denseA),
+          integrality: [HighsVarType.integer, HighsVarType.integer],
+        );
+
+        expect(highs.run(), equals(HighsModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(32.0, _tol));
+
+        final sol = highs.solution;
+        _expectVectorCloseTo(sol.colValue, [4.0, 0.0]);
+        _expectVectorCloseTo(sol.rowValue, [8.0, 12.0, 8.0]);
+        expect(sol.colDual, isNull);
+        expect(sol.rowDual, isNull);
+      });
+    });
+
+    test('minimal free-variable LP', () {
+      final highs = _createHighs();
+      final a = Matrix.fromDense([
+        [-1.0, 1.0],
+        [1.0, 1.0],
+      ]);
+
+      highs.passLp(
+        colCost: [0.0, 1.0],
+        colLower: [-double.infinity, -double.infinity],
+        colUpper: [double.infinity, double.infinity],
+        rowLower: [2.0, 0.0],
+        rowUpper: [double.infinity, double.infinity],
+        a: a,
+      );
+
+      expect(highs.run(), equals(HighsModelStatus.optimal));
+      expect(highs.objectiveValue, closeTo(1.0, _tol));
+
+      final sol = highs.solution;
+      _expectVectorCloseTo(sol.colValue, [-1.0, 1.0]);
+      _expectVectorCloseTo(sol.rowValue, [2.0, 0.0]);
+      _expectVectorCloseTo(sol.colDual!, [0.0, 0.0]);
+      _expectVectorCloseTo(sol.rowDual!, [0.5, 0.5]);
+    });
+
+    test('knapsack 0-1 MIP', () {
+      final highs = _createHighs();
+      final a = Matrix.fromDense([
+        [4.0, 3.0, 1.0, 5.0, 4.0],
+      ]);
+
+      highs.passMip(
+        colCost: [8.0, 5.0, 3.0, 11.0, 7.0],
+        colLower: List.filled(5, 0.0),
+        colUpper: List.filled(5, 1.0),
+        rowLower: [-double.infinity],
+        rowUpper: [11.0],
+        a: a,
+        integrality: List.filled(5, HighsVarType.integer),
+        sense: HighsObjSense.maximize,
+      );
+
+      expect(highs.run(), equals(HighsModelStatus.optimal));
+      expect(highs.objectiveValue, closeTo(22.0, _tol));
+
+      final sol = highs.solution;
+      _expectVectorCloseTo(sol.colValue, [1.0, 0.0, 1.0, 1.0, 0.0]);
+      _expectVectorCloseTo(sol.rowValue, [10.0]);
+      expect(sol.colDual, isNull);
+      expect(sol.rowDual, isNull);
+    });
+
+    test('network_flow shortest-path binary MIP', () {
+      final highs = _createHighs();
+      // Directed edges: 0: A->B (2.0), 1: B->D (3.0), 2: A->C (1.5),
+      // 3: B->C (2.5), 4: C->D (1.0).
+      // Rows (out - in): A = 1, B = 0, C = 0, D = -1.
+      final a = Matrix.fromDense([
+        [1.0, 0.0, 1.0, 0.0, 0.0],
+        [-1.0, 1.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, -1.0, -1.0, 1.0],
+        [0.0, -1.0, 0.0, 0.0, -1.0],
+      ]);
+
+      highs.passMip(
+        colCost: [2.0, 3.0, 1.5, 2.5, 1.0],
+        colLower: List.filled(5, 0.0),
+        colUpper: List.filled(5, 1.0),
+        rowLower: [1.0, 0.0, 0.0, -1.0],
+        rowUpper: [1.0, 0.0, 0.0, -1.0],
+        a: a,
+        integrality: List.filled(5, HighsVarType.integer),
+      );
+
+      expect(highs.run(), equals(HighsModelStatus.optimal));
+      expect(highs.objectiveValue, closeTo(2.5, _tol));
+
+      final sol = highs.solution;
+      _expectVectorCloseTo(sol.colValue, [0.0, 0.0, 1.0, 0.0, 1.0]);
+      _expectVectorCloseTo(sol.rowValue, [1.0, 0.0, 0.0, -1.0]);
+      expect(sol.colDual, isNull);
+      expect(sol.rowDual, isNull);
+    });
+
+    test('nqueens 8-queens 64-variable binary MIP', () {
+      const n = 8;
+      final nVars = n * n;
+      final triplets = <(int, int, double)>[];
+      final rowLower = <double>[];
+      final rowUpper = <double>[];
+      var row = 0;
+
+      // 8 row constraints: sum_c x[r, c] == 1.
+      for (var r = 0; r < n; r++) {
+        for (var c = 0; c < n; c++) {
+          triplets.add((row, r * n + c, 1.0));
+        }
+        rowLower.add(1.0);
+        rowUpper.add(1.0);
+        row++;
+      }
+
+      // 8 column constraints: sum_r x[r, c] == 1.
+      for (var c = 0; c < n; c++) {
+        for (var r = 0; r < n; r++) {
+          triplets.add((row, r * n + c, 1.0));
+        }
+        rowLower.add(1.0);
+        rowUpper.add(1.0);
+        row++;
+      }
+
+      // 15 main diagonal constraints (r - c == d, d in -(n-1)..(n-1)): <= 1.
+      for (var d = -(n - 1); d <= n - 1; d++) {
+        for (var r = 0; r < n; r++) {
+          final c = r - d;
+          if (c >= 0 && c < n) {
+            triplets.add((row, r * n + c, 1.0));
+          }
+        }
+        rowLower.add(-double.infinity);
+        rowUpper.add(1.0);
+        row++;
+      }
+
+      // 15 anti-diagonal constraints (r + c == s, s in 0..2*(n-1)): <= 1.
+      for (var s = 0; s <= 2 * (n - 1); s++) {
+        for (var r = 0; r < n; r++) {
+          final c = s - r;
+          if (c >= 0 && c < n) {
+            triplets.add((row, r * n + c, 1.0));
+          }
+        }
+        rowLower.add(-double.infinity);
+        rowUpper.add(1.0);
+        row++;
+      }
+
+      expect(row, equals(46));
+      final a = Matrix.fromTriplets(row, nVars, triplets);
+
+      final highs = _createHighs();
+      highs.passMip(
+        colCost: List.filled(nVars, 0.0),
+        colLower: List.filled(nVars, 0.0),
+        colUpper: List.filled(nVars, 1.0),
+        rowLower: rowLower,
+        rowUpper: rowUpper,
+        a: a,
+        integrality: List.filled(nVars, HighsVarType.integer),
+      );
+
+      expect(highs.run(), equals(HighsModelStatus.optimal));
+      final sol = highs.solution;
+      expect(sol.colValue, hasLength(nVars));
+      expect(sol.colDual, isNull);
+      expect(sol.rowDual, isNull);
+
+      final board = List.generate(n, (_) => List.filled(n, 0));
+      var totalQueens = 0;
+      for (var r = 0; r < n; r++) {
+        for (var c = 0; c < n; c++) {
+          final v = sol.colValue[r * n + c];
+          expect(v, anyOf(closeTo(0.0, _tol), closeTo(1.0, _tol)));
+          final bit = v.round();
+          board[r][c] = bit;
+          totalQueens += bit;
+        }
+      }
+      expect(totalQueens, equals(n));
+
+      for (var r = 0; r < n; r++) {
+        expect(board[r].reduce((a, b) => a + b), equals(1));
+      }
+      for (var c = 0; c < n; c++) {
+        var colSum = 0;
+        for (var r = 0; r < n; r++) {
+          colSum += board[r][c];
+        }
+        expect(colSum, equals(1));
+      }
+      for (var d = -(n - 1); d <= n - 1; d++) {
+        var diagSum = 0;
+        for (var r = 0; r < n; r++) {
+          final c = r - d;
+          if (c >= 0 && c < n) diagSum += board[r][c];
+        }
+        expect(diagSum, lessThanOrEqualTo(1));
+      }
+      for (var s = 0; s <= 2 * (n - 1); s++) {
+        var antiDiagSum = 0;
+        for (var r = 0; r < n; r++) {
+          final c = s - r;
+          if (c >= 0 && c < n) antiDiagSum += board[r][c];
+        }
+        expect(antiDiagSum, lessThanOrEqualTo(1));
+      }
+    });
+  });
+
+  group('Parity, solver properties, and invariants', () {
+    test('raw Highs_lpCall matches Highs.passLp', () {
+      final highs = _createHighs();
+      final a = Matrix.fromDense(_canonicalDenseA);
+      _passCanonicalModel(highs, sense: HighsObjSense.minimize);
+      final wrapperStatus = highs.run();
+      final wrapperObj = highs.objectiveValue;
+      final wrapperSol = highs.solution;
+
+      using((arena) {
+        final colCostPtr = arena<ffi.Double>(2)
+          ..asTypedList(2).setAll(0, _canonicalColCost);
+        final colLowerPtr = arena<ffi.Double>(2)
+          ..asTypedList(2).setAll(0, _canonicalColLower);
+        final colUpperPtr = arena<ffi.Double>(2)
+          ..asTypedList(2).setAll(0, _canonicalColUpper);
+        final rowLowerPtr = arena<ffi.Double>(3)
+          ..asTypedList(3).setAll(0, _canonicalRowLower);
+        final rowUpperPtr = arena<ffi.Double>(3)
+          ..asTypedList(3).setAll(0, _canonicalRowUpper);
+        final aStartPtr = arena<HighsInt>(a.start.length);
+        for (var i = 0; i < a.start.length; i++) {
+          aStartPtr[i] = a.start[i];
+        }
+        final aIndexPtr = arena<HighsInt>(a.index.length);
+        for (var i = 0; i < a.index.length; i++) {
+          aIndexPtr[i] = a.index[i];
+        }
+        final aValuePtr = arena<ffi.Double>(a.value.length)
+          ..asTypedList(a.value.length).setAll(0, a.value);
+
+        final colValuePtr = arena<ffi.Double>(2);
+        final colDualPtr = arena<ffi.Double>(2);
+        final rowValuePtr = arena<ffi.Double>(3);
+        final rowDualPtr = arena<ffi.Double>(3);
+        final colBasisPtr = arena<HighsInt>(2);
+        final rowBasisPtr = arena<HighsInt>(3);
+        final modelStatusPtr = arena<HighsInt>();
+
+        final runStatus = Highs_lpCall(
+          2,
+          3,
+          a.nnz,
+          kHighsMatrixFormatColwise,
+          kHighsObjSenseMinimize,
+          _canonicalOffset,
+          colCostPtr,
+          colLowerPtr,
+          colUpperPtr,
+          rowLowerPtr,
+          rowUpperPtr,
+          aStartPtr,
+          aIndexPtr,
+          aValuePtr,
+          colValuePtr,
+          colDualPtr,
+          rowValuePtr,
+          rowDualPtr,
+          colBasisPtr,
+          rowBasisPtr,
+          modelStatusPtr,
+        );
+        expect(runStatus, equals(kHighsStatusOk));
+        expect(
+          HighsModelStatus.fromValue(modelStatusPtr.value),
+          equals(wrapperStatus),
+        );
+
+        final rawColValue = colValuePtr.asTypedList(2);
+        final rawObj =
+            _canonicalOffset +
+            _canonicalColCost[0] * rawColValue[0] +
+            _canonicalColCost[1] * rawColValue[1];
+        expect(rawObj, closeTo(wrapperObj, _tol));
+        _expectVectorCloseTo(rawColValue, wrapperSol.colValue);
+        _expectVectorCloseTo(rowValuePtr.asTypedList(3), wrapperSol.rowValue);
+        _expectVectorCloseTo(colDualPtr.asTypedList(2), wrapperSol.colDual!);
+        _expectVectorCloseTo(rowDualPtr.asTypedList(3), wrapperSol.rowDual!);
+      });
+    });
+
+    test('raw Highs_mipCall matches Highs.passMip', () {
+      const colCost = [8.0, 5.0, 3.0, 11.0, 7.0];
+      const colLower = [0.0, 0.0, 0.0, 0.0, 0.0];
+      const colUpper = [1.0, 1.0, 1.0, 1.0, 1.0];
+      const rowLower = [-double.infinity];
+      const rowUpper = [11.0];
+      final a = Matrix.fromDense([
+        [4.0, 3.0, 1.0, 5.0, 4.0],
+      ]);
+
+      final highs = _createHighs();
+      highs.passMip(
+        colCost: colCost,
+        colLower: colLower,
+        colUpper: colUpper,
+        rowLower: rowLower,
+        rowUpper: rowUpper,
+        a: a,
+        integrality: List.filled(5, HighsVarType.integer),
+        sense: HighsObjSense.maximize,
+      );
+      final wrapperStatus = highs.run();
+      final wrapperObj = highs.objectiveValue;
+      final wrapperSol = highs.solution;
+
+      using((arena) {
+        final colCostPtr = arena<ffi.Double>(5)
+          ..asTypedList(5).setAll(0, colCost);
+        final colLowerPtr = arena<ffi.Double>(5)
+          ..asTypedList(5).setAll(0, colLower);
+        final colUpperPtr = arena<ffi.Double>(5)
+          ..asTypedList(5).setAll(0, colUpper);
+        final rowLowerPtr = arena<ffi.Double>(1)
+          ..asTypedList(1).setAll(0, rowLower);
+        final rowUpperPtr = arena<ffi.Double>(1)
+          ..asTypedList(1).setAll(0, rowUpper);
+        final aStartPtr = arena<HighsInt>(a.start.length);
+        for (var i = 0; i < a.start.length; i++) {
+          aStartPtr[i] = a.start[i];
+        }
+        final aIndexPtr = arena<HighsInt>(a.index.length);
+        for (var i = 0; i < a.index.length; i++) {
+          aIndexPtr[i] = a.index[i];
+        }
+        final aValuePtr = arena<ffi.Double>(a.value.length)
+          ..asTypedList(a.value.length).setAll(0, a.value);
+        final integralityPtr = arena<HighsInt>(5);
+        for (var i = 0; i < 5; i++) {
+          integralityPtr[i] = kHighsVarTypeInteger;
+        }
+        final colValuePtr = arena<ffi.Double>(5);
+        final rowValuePtr = arena<ffi.Double>(1);
+        final modelStatusPtr = arena<HighsInt>();
+
+        final runStatus = Highs_mipCall(
+          5,
+          1,
+          a.nnz,
+          kHighsMatrixFormatColwise,
+          kHighsObjSenseMaximize,
+          0.0,
+          colCostPtr,
+          colLowerPtr,
+          colUpperPtr,
+          rowLowerPtr,
+          rowUpperPtr,
+          aStartPtr,
+          aIndexPtr,
+          aValuePtr,
+          integralityPtr,
+          colValuePtr,
+          rowValuePtr,
+          modelStatusPtr,
+        );
+        expect(runStatus, equals(kHighsStatusOk));
+        expect(
+          HighsModelStatus.fromValue(modelStatusPtr.value),
+          equals(wrapperStatus),
+        );
+
+        final rawColValue = colValuePtr.asTypedList(5);
+        var rawObj = 0.0;
+        for (var i = 0; i < 5; i++) {
+          rawObj += colCost[i] * rawColValue[i];
+        }
+        expect(rawObj, closeTo(wrapperObj, _tol));
+        _expectVectorCloseTo(rawColValue, wrapperSol.colValue);
+        _expectVectorCloseTo(rowValuePtr.asTypedList(1), wrapperSol.rowValue);
+      });
+    });
+
+    test('CSC and CSR (including unsorted minor indices) produce equivalent '
+        'LP and MIP solutions', () {
+      // Unsorted CSC and CSR encodings of _canonicalDenseA:
+      // [[0, 1], [1, 2], [3, 2]]
+      final unsortedCsc = Matrix.fromCsc(
+        rows: 3,
+        cols: 2,
+        colPointers: [0, 2, 5],
+        rowIndices: [2, 1, 2, 0, 1],
+        values: [3.0, 1.0, 2.0, 1.0, 2.0],
+      );
+      final unsortedCsr = Matrix.fromCsr(
+        rows: 3,
+        cols: 2,
+        rowPointers: [0, 1, 3, 5],
+        colIndices: [1, 1, 0, 1, 0],
+        values: [1.0, 2.0, 1.0, 2.0, 3.0],
+      );
+      final sortedCsc = Matrix.fromDense(
+        _canonicalDenseA,
+        format: HighsMatrixFormat.colwise,
+      );
+      final sortedCsr = Matrix.fromDense(
+        _canonicalDenseA,
+        format: HighsMatrixFormat.rowwise,
+      );
+
+      // LP equivalence.
+      final lpMatrices = [sortedCsc, sortedCsr, unsortedCsc, unsortedCsr];
+      HighsSolution? baselineLp;
+      double? baselineLpObj;
+      for (final m in lpMatrices) {
+        final highs = _createHighs();
+        highs.passLp(
+          colCost: _canonicalColCost,
+          colLower: _canonicalColLower,
+          colUpper: _canonicalColUpper,
+          rowLower: _canonicalRowLower,
+          rowUpper: _canonicalRowUpper,
+          a: m,
+          offset: _canonicalOffset,
+        );
+        expect(highs.run(), equals(HighsModelStatus.optimal));
+        final sol = highs.solution;
+        if (baselineLp == null) {
+          baselineLp = sol;
+          baselineLpObj = highs.objectiveValue;
+        } else {
+          expect(highs.objectiveValue, closeTo(baselineLpObj!, _tol));
+          _expectVectorCloseTo(sol.colValue, baselineLp.colValue);
+          _expectVectorCloseTo(sol.rowValue, baselineLp.rowValue);
+          _expectVectorCloseTo(sol.colDual!, baselineLp.colDual!);
+          _expectVectorCloseTo(sol.rowDual!, baselineLp.rowDual!);
+        }
+      }
+
+      // MIP equivalence.
+      const distDenseA = [
+        [2.0, 2.0],
+        [3.0, 4.0],
+        [2.0, 1.0],
+      ];
+      final mipMatrices = [
+        Matrix.fromDense(distDenseA, format: HighsMatrixFormat.colwise),
+        Matrix.fromDense(distDenseA, format: HighsMatrixFormat.rowwise),
+        Matrix.fromCsc(
+          rows: 3,
+          cols: 2,
+          colPointers: [0, 3, 6],
+          rowIndices: [2, 0, 1, 1, 2, 0],
+          values: [2.0, 2.0, 3.0, 4.0, 1.0, 2.0],
+        ),
+        Matrix.fromCsr(
+          rows: 3,
+          cols: 2,
+          rowPointers: [0, 2, 4, 6],
+          colIndices: [1, 0, 1, 0, 1, 0],
+          values: [2.0, 2.0, 4.0, 3.0, 1.0, 2.0],
+        ),
+      ];
+      for (final m in mipMatrices) {
+        final highs = _createHighs();
+        highs.passMip(
+          colCost: [8.0, 10.0],
+          colLower: [0.0, 0.0],
+          colUpper: [double.infinity, double.infinity],
+          rowLower: [7.0, 12.0, 6.0],
+          rowUpper: [double.infinity, double.infinity, double.infinity],
+          a: m,
+          integrality: [HighsVarType.integer, HighsVarType.integer],
+        );
+        expect(highs.run(), equals(HighsModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(32.0, _tol));
+        _expectVectorCloseTo(highs.solution.colValue, [4.0, 0.0]);
+      }
+    });
+
+    test('LP strong duality and complementary slackness invariants', () {
+      final cases = [
+        (
+          name: 'canonical min',
+          colCost: _canonicalColCost,
+          colLower: _canonicalColLower,
+          colUpper: _canonicalColUpper,
+          rowLower: _canonicalRowLower,
+          rowUpper: _canonicalRowUpper,
+          denseA: _canonicalDenseA,
+          sense: HighsObjSense.minimize,
+          offset: _canonicalOffset,
+        ),
+        (
+          name: 'canonical max',
+          colCost: _canonicalColCost,
+          colLower: _canonicalColLower,
+          colUpper: _canonicalColUpper,
+          rowLower: _canonicalRowLower,
+          rowUpper: _canonicalRowUpper,
+          denseA: _canonicalDenseA,
+          sense: HighsObjSense.maximize,
+          offset: _canonicalOffset,
+        ),
+        (
+          name: 'distillation min',
+          colCost: [8.0, 10.0],
+          colLower: [0.0, 0.0],
+          colUpper: [double.infinity, double.infinity],
+          rowLower: [7.0, 12.0, 6.0],
+          rowUpper: [double.infinity, double.infinity, double.infinity],
+          denseA: [
+            [2.0, 2.0],
+            [3.0, 4.0],
+            [2.0, 1.0],
+          ],
+          sense: HighsObjSense.minimize,
+          offset: 0.0,
+        ),
+        (
+          name: 'blending max',
+          colCost: [8.0, 10.0],
+          colLower: [0.0, 0.0],
+          colUpper: [double.infinity, double.infinity],
+          rowLower: [-double.infinity, -double.infinity],
+          rowUpper: [120.0, 210.0],
+          denseA: [
+            [0.3, 0.5],
+            [0.7, 0.5],
+          ],
+          sense: HighsObjSense.maximize,
+          offset: 0.0,
+        ),
+        (
+          name: 'minimal free-variable min',
+          colCost: [0.0, 1.0],
+          colLower: [-double.infinity, -double.infinity],
+          colUpper: [double.infinity, double.infinity],
+          rowLower: [2.0, 0.0],
+          rowUpper: [double.infinity, double.infinity],
+          denseA: [
+            [-1.0, 1.0],
+            [1.0, 1.0],
+          ],
+          sense: HighsObjSense.minimize,
+          offset: 0.0,
+        ),
+      ];
+
+      for (final c in cases) {
+        final highs = _createHighs();
+        highs.passLp(
+          colCost: c.colCost,
+          colLower: c.colLower,
+          colUpper: c.colUpper,
+          rowLower: c.rowLower,
+          rowUpper: c.rowUpper,
+          a: Matrix.fromDense(c.denseA),
+          sense: c.sense,
+          offset: c.offset,
+        );
+        expect(highs.run(), equals(HighsModelStatus.optimal), reason: c.name);
+        _expectLpKktInvariants(
+          colCost: c.colCost,
+          colLower: c.colLower,
+          colUpper: c.colUpper,
+          rowLower: c.rowLower,
+          rowUpper: c.rowUpper,
+          denseA: c.denseA,
+          sense: c.sense,
+          offset: c.offset,
+          objectiveValue: highs.objectiveValue,
+          sol: highs.solution,
+        );
+      }
+    });
+
+    test('alternative LP solvers (simplex vs ipm) agree', () {
+      final simplexHighs = _createHighs();
+      simplexHighs.options.solver = 'simplex';
+      _passCanonicalModel(simplexHighs, sense: HighsObjSense.minimize);
+      expect(simplexHighs.run(), equals(HighsModelStatus.optimal));
+
+      final ipmHighs = _createHighs();
+      ipmHighs.options.solver = 'ipm';
+      _passCanonicalModel(ipmHighs, sense: HighsObjSense.minimize);
+      expect(ipmHighs.run(), equals(HighsModelStatus.optimal));
+
+      expect(
+        ipmHighs.objectiveValue,
+        closeTo(simplexHighs.objectiveValue, 1e-5),
+      );
+      _expectVectorCloseTo(
+        ipmHighs.solution.colValue,
+        simplexHighs.solution.colValue,
+        tol: 1e-5,
+      );
+      _expectVectorCloseTo(
+        ipmHighs.solution.rowValue,
+        simplexHighs.solution.rowValue,
+        tol: 1e-5,
+      );
+    });
+
+    group('special MIP variable types', () {
+      test('semiContinuous variable takes 0 or [lower, upper]', () {
+        // Minimize x0 + 3*x1 s.t. x0 + x1 >= 2.5
+        // x0 is semi-continuous in {0} U [5, 10], x1 is continuous in [0, 10].
+        // Setting x0 = 5 gives cost 5.0; setting x0 = 0, x1 = 2.5 gives 7.5.
+        final highs = _createHighs();
+        highs.passMip(
+          colCost: [1.0, 3.0],
+          colLower: [5.0, 0.0],
+          colUpper: [10.0, 10.0],
+          rowLower: [2.5],
+          rowUpper: [double.infinity],
+          a: Matrix.fromDense([
+            [1.0, 1.0],
+          ]),
+          integrality: [HighsVarType.semiContinuous, HighsVarType.continuous],
+        );
+
+        // HiGHS default mip_feasibility_tolerance is 1e-6, so a semi-continuous
+        // bound can land at 5.0 - 1e-6 (4.999999).
+        expect(highs.run(), equals(HighsModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(5.0, 1e-5));
+        _expectVectorCloseTo(highs.solution.colValue, [5.0, 0.0], tol: 1e-5);
+
+        // Now make x0 more expensive so optimal chooses x0 = 0, x1 = 2.5 (cost 5.0).
+        highs.clearModel();
+        highs.passMip(
+          colCost: [2.0, 2.0],
+          colLower: [5.0, 0.0],
+          colUpper: [10.0, 10.0],
+          rowLower: [2.5],
+          rowUpper: [double.infinity],
+          a: Matrix.fromDense([
+            [1.0, 1.0],
+          ]),
+          integrality: [HighsVarType.semiContinuous, HighsVarType.continuous],
+        );
+        expect(highs.run(), equals(HighsModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(5.0, 1e-5));
+        _expectVectorCloseTo(highs.solution.colValue, [0.0, 2.5], tol: 1e-5);
+      });
+
+      test('semiInteger variable takes 0 or integer in [lower, upper]', () {
+        // Minimize 1.5*x0 + 10*x1 s.t. x0 + x1 >= 3.2
+        // x0 is semi-integer in {0} U ([3, 10] cap Z), x1 continuous in [0, 10].
+        // Optimal: x0 = 4, x1 = 0 -> obj = 6.0 (vs x0 = 3, x1 = 0.2 -> 6.5).
+        final highs = _createHighs();
+        highs.passMip(
+          colCost: [1.5, 10.0],
+          colLower: [3.0, 0.0],
+          colUpper: [10.0, 10.0],
+          rowLower: [3.2],
+          rowUpper: [double.infinity],
+          a: Matrix.fromDense([
+            [1.0, 1.0],
+          ]),
+          integrality: [HighsVarType.semiInteger, HighsVarType.continuous],
+        );
+
+        expect(highs.run(), equals(HighsModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(6.0, _tol));
+        _expectVectorCloseTo(highs.solution.colValue, [4.0, 0.0]);
+      });
+    });
+
+    group('re-solving, model replacement, and warning limits', () {
+      test('clearSolver, clearModel, and clear lifecycle', () {
+        final highs = _createHighs();
+        highs.options.presolve = 'off';
+
+        // Solve LP.
+        _passCanonicalModel(highs, sense: HighsObjSense.minimize);
+        expect(highs.run(), equals(HighsModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(5.75, _tol));
+
+        // clearSolver keeps model and options, clears solution, allows re-solve.
+        highs.clearSolver();
+        expect(highs.numCol, equals(2));
+        expect(highs.numRow, equals(3));
+        expect(highs.options.presolve, equals('off'));
+        expect(() => highs.solution, throwsA(isA<HighsException>()));
+        expect(highs.run(), equals(HighsModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(5.75, _tol));
+
+        // clearModel drops model, preserves options, allows loading a MIP.
+        highs.clearModel();
+        expect(highs.numCol, equals(0));
+        expect(highs.numRow, equals(0));
+        expect(highs.options.presolve, equals('off'));
+
+        highs.passMip(
+          colCost: [8.0, 5.0, 3.0, 11.0, 7.0],
+          colLower: List.filled(5, 0.0),
+          colUpper: List.filled(5, 1.0),
+          rowLower: [-double.infinity],
+          rowUpper: [11.0],
+          a: Matrix.fromDense([
+            [4.0, 3.0, 1.0, 5.0, 4.0],
+          ]),
+          integrality: List.filled(5, HighsVarType.integer),
+          sense: HighsObjSense.maximize,
+        );
+        expect(highs.run(), equals(HighsModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(22.0, _tol));
+
+        // clear drops model and resets options to defaults.
+        highs.clear();
+        expect(highs.numCol, equals(0));
+        expect(highs.numRow, equals(0));
+        expect(highs.options.presolve, equals('choose'));
+        expect(highs.options.outputFlag, isTrue);
+      });
+
+      test('handles kHighsStatusWarning on simplex iteration limit without '
+          'throwing', () {
+        final highs = _createHighs();
+        highs.options.presolve = 'off';
+        highs.options.simplexIterationLimit = 1;
+        _passCanonicalModel(highs, sense: HighsObjSense.minimize);
+
+        // HiGHS returns kHighsStatusWarning when hitting iteration limit;
+        // Highs.run() must not throw and should return iterationLimit.
+        final status = highs.run();
+        expect(status, equals(HighsModelStatus.iterationLimit));
+        expect(highs.modelStatus, equals(HighsModelStatus.iterationLimit));
+      });
+    });
+  });
+}

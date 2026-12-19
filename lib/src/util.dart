@@ -12,61 +12,92 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import 'dart:convert';
 import 'dart:ffi' as ffi;
 
+import 'package:ffi/ffi.dart';
+
 import 'highs_bindings.g.dart';
+
+const int _minInt32 = -0x80000000;
+const int _maxInt32 = 0x7fffffff;
 
 /// Exception thrown when a HiGHS API call fails.
 class HighsException implements Exception {
   final int status;
   final String message;
 
-  HighsException(this.status, [String? message])
-    : message = message ?? 'HiGHS call failed';
+  HighsException(this.status, this.message);
 
   @override
   String toString() => 'HighsException: $message (status $status)';
 }
 
-/// Throws a [HighsException] if [status] is [kHighsStatusError].
-///
-/// [kHighsStatusOk] and [kHighsStatusWarning] are non-fatal and allowed.
-void checkStatus(int status, [String? operation]) {
-  if (status == kHighsStatusError) {
-    final message = operation == null
-        ? 'HiGHS call failed'
-        : '$operation failed';
-    throw HighsException(status, message);
+/// Throws a [HighsException] if [status] is neither [kHighsStatusOk] nor
+/// [kHighsStatusWarning].
+void checkStatus(int status, String operation) {
+  if (status != kHighsStatusOk && status != kHighsStatusWarning) {
+    throw HighsException(status, '$operation failed');
   }
 }
 
-T _enumFromValue<T extends Enum>(
+/// Throws a [RangeError] if [value] does not fit in a signed 32-bit integer
+/// (`HighsInt`).
+void checkInt32(int value, [String? name]) {
+  if (value < _minInt32 || value > _maxInt32) {
+    throw RangeError.range(value, _minInt32, _maxInt32, name);
+  }
+}
+
+/// Converts [value] to a NUL-terminated UTF-8 C string allocated in [arena].
+///
+/// Throws an [ArgumentError] if [value] contains an embedded NUL character
+/// (`\u0000`) or if [maxBytes] is provided and the UTF-8 encoding exceeds
+/// [maxBytes] bytes.
+ffi.Pointer<ffi.Char> toNativeCString(
+  Arena arena,
+  String value, {
+  String? name,
+  int? maxBytes,
+}) {
+  if (value.contains('\u0000')) {
+    throw ArgumentError.value(
+      value,
+      name,
+      'String must not contain embedded NUL characters.',
+    );
+  }
+  final bytes = utf8.encode(value);
+  if (maxBytes != null && bytes.length > maxBytes) {
+    throw ArgumentError.value(
+      value,
+      name,
+      'UTF-8 byte length (${bytes.length}) exceeds maximum ($maxBytes).',
+    );
+  }
+  final ptr = arena<ffi.Uint8>(bytes.length + 1);
+  ptr.asTypedList(bytes.length).setAll(0, bytes);
+  ptr[bytes.length] = 0;
+  return ptr.cast<ffi.Char>();
+}
+
+abstract interface class _NativeEnum {
+  int get value;
+}
+
+T _enumFromValue<T extends _NativeEnum>(
   List<T> values,
-  int Function(T) getValue,
   int value,
   String name,
 ) {
   for (final e in values) {
-    if (getValue(e) == value) return e;
+    if (e.value == value) return e;
   }
   throw ArgumentError.value(value, 'value', 'Unknown $name');
 }
 
-enum HighsStatus {
-  error(kHighsStatusError),
-  ok(kHighsStatusOk),
-  warning(kHighsStatusWarning);
-
-  final int value;
-
-  const HighsStatus(this.value);
-
-  static HighsStatus fromValue(int value) =>
-      _enumFromValue(values, (e) => e.value, value, 'HighsStatus');
-}
-
-enum HighsModelStatus {
-  notset(kHighsModelStatusNotset),
+enum HighsModelStatus implements _NativeEnum {
+  notSet(kHighsModelStatusNotset),
   loadError(kHighsModelStatusLoadError),
   modelError(kHighsModelStatusModelError),
   presolveError(kHighsModelStatusPresolveError),
@@ -87,12 +118,13 @@ enum HighsModelStatus {
   memoryLimit(kHighsModelStatusMemoryLimit),
   highsInterrupt(kHighsModelStatusHighsInterrupt);
 
+  @override
   final int value;
 
   const HighsModelStatus(this.value);
 
   static HighsModelStatus fromValue(int value) =>
-      _enumFromValue(values, (e) => e.value, value, 'HighsModelStatus');
+      _enumFromValue(values, value, 'HighsModelStatus');
 }
 
 enum HighsObjSense {
@@ -102,9 +134,6 @@ enum HighsObjSense {
   final int value;
 
   const HighsObjSense(this.value);
-
-  static HighsObjSense fromValue(int value) =>
-      _enumFromValue(values, (e) => e.value, value, 'HighsObjSense');
 }
 
 enum HighsVarType {
@@ -117,9 +146,6 @@ enum HighsVarType {
   final int value;
 
   const HighsVarType(this.value);
-
-  static HighsVarType fromValue(int value) =>
-      _enumFromValue(values, (e) => e.value, value, 'HighsVarType');
 }
 
 enum HighsMatrixFormat {
@@ -129,22 +155,20 @@ enum HighsMatrixFormat {
   final int value;
 
   const HighsMatrixFormat(this.value);
-
-  static HighsMatrixFormat fromValue(int value) =>
-      _enumFromValue(values, (e) => e.value, value, 'HighsMatrixFormat');
 }
 
-enum HighsSolutionStatus {
+enum HighsSolutionStatus implements _NativeEnum {
   none(kHighsSolutionStatusNone),
   infeasible(kHighsSolutionStatusInfeasible),
   feasible(kHighsSolutionStatusFeasible);
 
+  @override
   final int value;
 
   const HighsSolutionStatus(this.value);
 
   static HighsSolutionStatus fromValue(int value) =>
-      _enumFromValue(values, (e) => e.value, value, 'HighsSolutionStatus');
+      _enumFromValue(values, value, 'HighsSolutionStatus');
 }
 
 /// Throws an [ArgumentError] if [actual] does not equal [expected].
@@ -166,9 +190,7 @@ ffi.Pointer<ffi.Double> copyDoubleList(
 ) {
   if (list.isEmpty) return ffi.nullptr;
   final ptr = allocator<ffi.Double>(list.length);
-  for (var i = 0; i < list.length; i++) {
-    ptr[i] = list[i];
-  }
+  ptr.asTypedList(list.length).setAll(0, list);
   return ptr;
 }
 
@@ -178,7 +200,9 @@ ffi.Pointer<HighsInt> copyIntList(ffi.Allocator allocator, List<int> list) {
   if (list.isEmpty) return ffi.nullptr;
   final ptr = allocator<HighsInt>(list.length);
   for (var i = 0; i < list.length; i++) {
-    ptr[i] = list[i];
+    final v = list[i];
+    checkInt32(v);
+    ptr[i] = v;
   }
   return ptr;
 }

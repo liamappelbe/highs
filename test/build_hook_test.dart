@@ -16,7 +16,6 @@ import 'dart:io';
 
 import 'package:code_assets/code_assets.dart';
 import 'package:highs/src/hook_helpers/cmake_build.dart';
-import 'package:highs/src/hook_helpers/targets.dart';
 import 'package:hooks/hooks.dart';
 import 'package:test/test.dart';
 import 'package:yaml/yaml.dart';
@@ -24,7 +23,64 @@ import 'package:yaml/yaml.dart';
 import '../hook/build.dart' as build_hook;
 import '../tool/build.dart';
 
+/// Keep in sync with the build matrix in `.github/workflows/ci.yaml`.
+const _supportedTargets = [
+  (OS.android, Architecture.arm64, null),
+  (OS.android, Architecture.x64, null),
+  (OS.linux, Architecture.arm64, null),
+  (OS.linux, Architecture.riscv64, null),
+  (OS.linux, Architecture.x64, null),
+  (OS.macOS, Architecture.arm64, null),
+  (OS.macOS, Architecture.x64, null),
+  (OS.iOS, Architecture.arm64, IOSSdk.iPhoneOS),
+  (OS.iOS, Architecture.arm64, IOSSdk.iPhoneSimulator),
+  (OS.iOS, Architecture.x64, IOSSdk.iPhoneSimulator),
+  (OS.windows, Architecture.arm64, null),
+  (OS.windows, Architecture.x64, null),
+];
+
+File _cmakeCache(BuildInput input) {
+  final targetName = createTargetName(OS.current, Architecture.current, null);
+  return File.fromUri(
+    input.outputDirectory.resolve('$targetName/CMakeCache.txt'),
+  );
+}
+
 void main() {
+  test('hook helper naming and iOSSdkFor', () {
+    final linuxInput = createBuildInput(OS.linux, Architecture.x64, null);
+    expect(iOSSdkFor(linuxInput.config.code), isNull);
+
+    final iosSimInput = createBuildInput(
+      OS.iOS,
+      Architecture.arm64,
+      IOSSdk.iPhoneSimulator,
+    );
+    expect(iOSSdkFor(iosSimInput.config.code), equals(IOSSdk.iPhoneSimulator));
+
+    expect(
+      createTargetName(OS.windows, Architecture.x64, null),
+      equals('highs_windows_x64'),
+    );
+    expect(
+      createTargetName(OS.iOS, Architecture.arm64, IOSSdk.iPhoneSimulator),
+      equals('highs_ios_arm64_iphonesimulator'),
+    );
+    expect(
+      targetFileName(OS.iOS, Architecture.arm64, IOSSdk.iPhoneOS),
+      equals('libhighs_ios_arm64_iphoneos.dylib'),
+    );
+    expect(
+      targetFileName(OS.windows, Architecture.x64, null),
+      equals('highs_windows_x64.dll'),
+    );
+    final root = Uri.directory('/tmp/pkg/');
+    expect(
+      prebuiltAssetUri(root, OS.linux, Architecture.x64, null),
+      equals(Uri.file('/tmp/pkg/prebuilt/libhighs_linux_x64.so')),
+    );
+  });
+
   test('CI workflow builds exact supportedTargets', () {
     final ciYaml = loadYaml(
       File('.github/workflows/ci.yaml').readAsStringSync(),
@@ -39,7 +95,7 @@ void main() {
             if (line.trim().startsWith(prefix))
               parseArguments(line.trim().substring(prefix.length).split(' ')),
     ];
-    expect(ciTargets, equals(supportedTargets));
+    expect(ciTargets, equals(_supportedTargets));
   });
 
   test('build hook runs CMake when local_build is true', () async {
@@ -52,15 +108,7 @@ void main() {
         ),
       ),
       check: (input, output) {
-        final targetName = createTargetName(
-          OS.current.name,
-          Architecture.current.name,
-          null,
-        );
-        final cmakeCache = File.fromUri(
-          input.outputDirectory.resolve('$targetName/CMakeCache.txt'),
-        );
-        expect(cmakeCache.existsSync(), isTrue);
+        expect(_cmakeCache(input).existsSync(), isTrue);
         expect(output.assets.code, hasLength(1));
         expect(
           output.assets.code.single.file!.toFilePath(),
@@ -70,7 +118,8 @@ void main() {
     );
   }, timeout: const Timeout(Duration(minutes: 10)));
 
-  test('build hook uses prebuilt asset without running CMake and pub publish includes it', () async {
+  test('build hook uses prebuilt asset without running CMake and pub publish '
+      'includes it', () async {
     final fileName = targetFileName(OS.current, Architecture.current, null);
     final prebuiltExisted = File('prebuilt/$fileName').existsSync();
     final prebuiltFile = prebuiltExisted
@@ -96,16 +145,13 @@ void main() {
     await testCodeBuildHook(
       mainMethod: build_hook.main,
       check: (input, output) {
-        final targetName = createTargetName(
-          OS.current.name,
-          Architecture.current.name,
+        expect(_cmakeCache(input).existsSync(), isFalse);
+        final expectedUri = prebuiltAssetUri(
+          input.packageRoot,
+          OS.current,
+          Architecture.current,
           null,
         );
-        final cmakeCache = File.fromUri(
-          input.outputDirectory.resolve('$targetName/CMakeCache.txt'),
-        );
-        expect(cmakeCache.existsSync(), isFalse);
-        final expectedUri = input.packageRoot.resolve('prebuilt/$fileName');
         expect(output.assets.code, hasLength(1));
         expect(output.assets.code.single.file, expectedUri);
         expect(output.dependencies, contains(expectedUri));

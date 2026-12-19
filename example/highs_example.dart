@@ -38,14 +38,13 @@ void _solveLp() {
   final highs = Highs();
   try {
     highs.options.outputFlag = false;
-    final inf = highs.infinity;
 
     highs.passLp(
       colCost: [1.0, 1.0],
       colLower: [0.0, 1.0],
-      colUpper: [4.0, inf],
-      rowLower: [-inf, 5.0, 6.0],
-      rowUpper: [7.0, 15.0, inf],
+      colUpper: [4.0, double.infinity],
+      rowLower: [-double.infinity, 5.0, 6.0],
+      rowUpper: [7.0, 15.0, double.infinity],
       a: Matrix.fromDense([
         [0.0, 1.0],
         [1.0, 2.0],
@@ -66,8 +65,9 @@ void _solveLp() {
       print('  x[$i] = ${solution.colValue[i].toStringAsFixed(4)}');
     }
     print('Row duals:');
-    for (var i = 0; i < solution.rowDual.length; i++) {
-      print('  y[$i] = ${solution.rowDual[i].toStringAsFixed(4)}');
+    final rowDual = solution.rowDual!;
+    for (var i = 0; i < rowDual.length; i++) {
+      print('  y[$i] = ${rowDual[i].toStringAsFixed(4)}');
     }
   } finally {
     highs.dispose();
@@ -88,13 +88,12 @@ void _solveMip() {
   final highs = Highs();
   try {
     highs.options.outputFlag = false;
-    final inf = highs.infinity;
 
     highs.passMip(
       colCost: [5.0, 4.0],
       colLower: [0.0, 0.0],
-      colUpper: [inf, inf],
-      rowLower: [-inf, -inf],
+      colUpper: [double.infinity, double.infinity],
+      rowLower: [-double.infinity, -double.infinity],
       rowUpper: [5.0, 45.0],
       a: Matrix.fromTriplets(2, 2, [
         (0, 0, 1.0),

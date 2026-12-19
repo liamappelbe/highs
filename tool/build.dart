@@ -17,8 +17,11 @@ import 'dart:io';
 import 'package:args/args.dart';
 import 'package:code_assets/code_assets.dart';
 import 'package:highs/src/hook_helpers/cmake_build.dart';
-import 'package:highs/src/hook_helpers/target_versions.dart';
 import 'package:hooks/hooks.dart';
+
+const int _androidTargetNdkApi = 30;
+const int _macOSTargetVersion = 13;
+const int _iOSTargetVersion = 16;
 
 void main(List<String> args) async {
   final (os, architecture, iOSSdk) = parseArguments(args);
@@ -30,23 +33,16 @@ void main(List<String> args) async {
 Future<File> buildPrebuiltAsset(
   OS os,
   Architecture architecture,
-  IOSSdk? iOSSdk, {
-  Uri? packageRoot,
-}) async {
-  final input = createBuildInput(
-    os,
-    architecture,
-    iOSSdk,
-    packageRoot: packageRoot,
-  );
+  IOSSdk? iOSSdk,
+) async {
+  final input = createBuildInput(os, architecture, iOSSdk);
   final outputBuilder = BuildOutputBuilder();
   await runBuild(input, outputBuilder);
   final output = outputBuilder.build();
   final builtAsset = output.assets.code.single;
   final builtFile = File.fromUri(builtAsset.file!);
-  final fileName = targetFileName(os, architecture, iOSSdk);
   final targetFile = File.fromUri(
-    input.packageRoot.resolve('prebuilt/$fileName'),
+    prebuiltAssetUri(input.packageRoot, os, architecture, iOSSdk),
   );
   await targetFile.parent.create(recursive: true);
   return await builtFile.copy(targetFile.path);
@@ -74,12 +70,10 @@ Future<File> buildPrebuiltAsset(
     );
   final argResults = parser.parse(args);
 
-  final os = argResults.option('os');
-  final architecture = argResults.option('architecture');
+  final os = argResults.option('os')!;
+  final architecture = argResults.option('architecture')!;
   final iOSSdk = argResults.option('iossdk');
-  if (os == null ||
-      architecture == null ||
-      (os == OS.iOS.name && iOSSdk == null)) {
+  if (os == OS.iOS.name && iOSSdk == null) {
     print(parser.usage);
     exit(1);
   }
@@ -90,14 +84,10 @@ Future<File> buildPrebuiltAsset(
   );
 }
 
-BuildInput createBuildInput(
-  OS os,
-  Architecture architecture,
-  IOSSdk? iOSSdk, {
-  Uri? packageRoot,
-}) {
+BuildInput createBuildInput(OS os, Architecture architecture, IOSSdk? iOSSdk) {
   final defaultRoot = Platform.script.resolve('..');
-  packageRoot ??= File.fromUri(defaultRoot.resolve('pubspec.yaml')).existsSync()
+  final packageRoot =
+      File.fromUri(defaultRoot.resolve('pubspec.yaml')).existsSync()
       ? defaultRoot
       : Directory.current.uri;
   final outputDirectoryShared = packageRoot.resolve('.dart_tool/highs/shared/');
@@ -118,16 +108,18 @@ BuildInput createBuildInput(
         linkModePreference: LinkModePreference.dynamic,
         android: os != OS.android
             ? null
-            : AndroidCodeConfig(targetNdkApi: androidTargetNdkApi),
+            : AndroidCodeConfig(targetNdkApi: _androidTargetNdkApi),
         iOS: os != OS.iOS
             ? null
             : IOSCodeConfig(
                 targetSdk: iOSSdk!,
-                deploymentVersion: AppleVersion(iOSTargetVersion),
+                deploymentVersion: AppleVersion(_iOSTargetVersion),
               ),
-        macOS: MacOSCodeConfig(
-          deploymentVersion: AppleVersion(macOSTargetVersion),
-        ),
+        macOS: os != OS.macOS
+            ? null
+            : MacOSCodeConfig(
+                deploymentVersion: AppleVersion(_macOSTargetVersion),
+              ),
       ),
     );
   return inputBuilder.build();

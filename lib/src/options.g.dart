@@ -18,761 +18,1245 @@
 part of 'highs.dart';
 
 /// Typed accessors for HiGHS solver options.
+///
+/// String option values must not contain embedded NUL characters and their
+/// UTF-8 encoding must be at most 511 bytes (`kHighsMaximumStringLength - 1`).
 extension type HighsOptions._(Highs _highs) {
-  /// Resets all options to their default values.
-  void reset() => _highs.resetOptions();
+  /// Typed accessors for advanced HiGHS solver options.
+  HighsAdvancedOptions get advanced => HighsAdvancedOptions._(_highs);
+
+  /// Resets all options (including [advanced] options) to their default values.
+  void reset() => _highs._resetOptions();
 
   /// Presolve: "off", "choose" or "on"
   ///
   /// Default: `"choose"`.
-  String get presolve => _highs.getStringOption('presolve');
-  set presolve(String value) => _highs.setStringOption('presolve', value);
+  String get presolve => _highs._getStringOption('presolve');
+  set presolve(String value) => _highs._setStringOption('presolve', value);
 
   /// LP/QP solver: "choose", "simplex", "ipm", "ipx", "hipo", "pdlp", "qpasm" or "hipdlp",
   ///
   /// Default: `"choose"`.
-  String get solver => _highs.getStringOption('solver');
-  set solver(String value) => _highs.setStringOption('solver', value);
+  String get solver => _highs._getStringOption('solver');
+  set solver(String value) => _highs._setStringOption('solver', value);
 
   /// Parallel: "off", "choose" or "on"
   ///
   /// Default: `"choose"`.
-  String get parallel => _highs.getStringOption('parallel');
-  set parallel(String value) => _highs.setStringOption('parallel', value);
+  String get parallel => _highs._getStringOption('parallel');
+  set parallel(String value) => _highs._setStringOption('parallel', value);
 
   /// Maximum number of threads used by HiGHS (0: automatic)
   ///
   /// Default: `0`. Range: `[0, inf]`.
-  int get threads => _highs.getIntOption('threads');
-  set threads(int value) => _highs.setIntOption('threads', value);
+  int get threads => _highs._getIntOption('threads');
+  set threads(int value) => _highs._setIntOption('threads', value);
 
   /// Run IPM crossover: "off", "choose" or "on"
   ///
   /// Default: `"on"`.
-  String get runCrossover => _highs.getStringOption('run_crossover');
+  String get runCrossover => _highs._getStringOption('run_crossover');
   set runCrossover(String value) =>
-      _highs.setStringOption('run_crossover', value);
+      _highs._setStringOption('run_crossover', value);
 
   /// Time limit (seconds)
   ///
   /// Default: `inf`. Range: `[0, inf]`.
-  double get timeLimit => _highs.getDoubleOption('time_limit');
-  set timeLimit(double value) => _highs.setDoubleOption('time_limit', value);
+  double get timeLimit => _highs._getDoubleOption('time_limit');
+  set timeLimit(double value) => _highs._setDoubleOption('time_limit', value);
 
   /// Compute cost, bound, RHS and basic solution ranging: "off" or "on"
   ///
   /// Default: `"off"`.
-  String get ranging => _highs.getStringOption('ranging');
-  set ranging(String value) => _highs.setStringOption('ranging', value);
+  String get ranging => _highs._getStringOption('ranging');
+  set ranging(String value) => _highs._setStringOption('ranging', value);
 
   /// Limit on |cost coefficient|: values greater than or equal to this will be treated as infinite
   ///
   /// Default: `1e+20`. Range: `[1e+15, inf]`.
-  double get infiniteCost => _highs.getDoubleOption('infinite_cost');
+  double get infiniteCost => _highs._getDoubleOption('infinite_cost');
   set infiniteCost(double value) =>
-      _highs.setDoubleOption('infinite_cost', value);
+      _highs._setDoubleOption('infinite_cost', value);
 
   /// Limit on |variable/constraint bound|: values greater than or equal to this will be treated as infinite
   ///
   /// Default: `1e+20`. Range: `[1e+15, inf]`.
-  double get infiniteBound => _highs.getDoubleOption('infinite_bound');
+  double get infiniteBound => _highs._getDoubleOption('infinite_bound');
   set infiniteBound(double value) =>
-      _highs.setDoubleOption('infinite_bound', value);
+      _highs._setDoubleOption('infinite_bound', value);
 
   /// Lower limit on |matrix entries|: values less than or equal to this will be treated as zero
   ///
   /// Default: `1e-09`. Range: `[1e-12, inf]`.
-  double get smallMatrixValue => _highs.getDoubleOption('small_matrix_value');
+  double get smallMatrixValue => _highs._getDoubleOption('small_matrix_value');
   set smallMatrixValue(double value) =>
-      _highs.setDoubleOption('small_matrix_value', value);
+      _highs._setDoubleOption('small_matrix_value', value);
 
   /// Upper limit on |matrix entries|: values greater than or equal to this will be treated as infinite
   ///
   /// Default: `1e+15`. Range: `[1, inf]`.
-  double get largeMatrixValue => _highs.getDoubleOption('large_matrix_value');
+  double get largeMatrixValue => _highs._getDoubleOption('large_matrix_value');
   set largeMatrixValue(double value) =>
-      _highs.setDoubleOption('large_matrix_value', value);
+      _highs._setDoubleOption('large_matrix_value', value);
 
   /// If changed from its default value, this tolerance is used for all feasibility and optimality (KKT) measures
   ///
   /// Default: `1e-07`. Range: `[1e-10, inf]`.
-  double get kktTolerance => _highs.getDoubleOption('kkt_tolerance');
+  double get kktTolerance => _highs._getDoubleOption('kkt_tolerance');
   set kktTolerance(double value) =>
-      _highs.setDoubleOption('kkt_tolerance', value);
+      _highs._setDoubleOption('kkt_tolerance', value);
 
   /// Primal feasibility tolerance
   ///
   /// Default: `1e-07`. Range: `[1e-10, inf]`.
   double get primalFeasibilityTolerance =>
-      _highs.getDoubleOption('primal_feasibility_tolerance');
+      _highs._getDoubleOption('primal_feasibility_tolerance');
   set primalFeasibilityTolerance(double value) =>
-      _highs.setDoubleOption('primal_feasibility_tolerance', value);
+      _highs._setDoubleOption('primal_feasibility_tolerance', value);
 
   /// Dual feasibility tolerance
   ///
   /// Default: `1e-07`. Range: `[1e-10, inf]`.
   double get dualFeasibilityTolerance =>
-      _highs.getDoubleOption('dual_feasibility_tolerance');
+      _highs._getDoubleOption('dual_feasibility_tolerance');
   set dualFeasibilityTolerance(double value) =>
-      _highs.setDoubleOption('dual_feasibility_tolerance', value);
+      _highs._setDoubleOption('dual_feasibility_tolerance', value);
 
   /// Primal residual tolerance
   ///
   /// Default: `1e-07`. Range: `[1e-10, inf]`.
   double get primalResidualTolerance =>
-      _highs.getDoubleOption('primal_residual_tolerance');
+      _highs._getDoubleOption('primal_residual_tolerance');
   set primalResidualTolerance(double value) =>
-      _highs.setDoubleOption('primal_residual_tolerance', value);
+      _highs._setDoubleOption('primal_residual_tolerance', value);
 
   /// Dual residual tolerance
   ///
   /// Default: `1e-07`. Range: `[1e-10, inf]`.
   double get dualResidualTolerance =>
-      _highs.getDoubleOption('dual_residual_tolerance');
+      _highs._getDoubleOption('dual_residual_tolerance');
   set dualResidualTolerance(double value) =>
-      _highs.setDoubleOption('dual_residual_tolerance', value);
+      _highs._setDoubleOption('dual_residual_tolerance', value);
 
   /// Optimality tolerance
   ///
   /// Default: `1e-07`. Range: `[1e-10, inf]`.
   double get optimalityTolerance =>
-      _highs.getDoubleOption('optimality_tolerance');
+      _highs._getDoubleOption('optimality_tolerance');
   set optimalityTolerance(double value) =>
-      _highs.setDoubleOption('optimality_tolerance', value);
+      _highs._setDoubleOption('optimality_tolerance', value);
 
   /// Objective bound for termination of the dual simplex solver
   ///
   /// Default: `inf`. Range: `[-inf, inf]`.
-  double get objectiveBound => _highs.getDoubleOption('objective_bound');
+  double get objectiveBound => _highs._getDoubleOption('objective_bound');
   set objectiveBound(double value) =>
-      _highs.setDoubleOption('objective_bound', value);
+      _highs._setDoubleOption('objective_bound', value);
 
   /// Objective target for termination of the MIP solver
   ///
   /// Default: `-inf`. Range: `[-inf, inf]`.
-  double get objectiveTarget => _highs.getDoubleOption('objective_target');
+  double get objectiveTarget => _highs._getDoubleOption('objective_target');
   set objectiveTarget(double value) =>
-      _highs.setDoubleOption('objective_target', value);
+      _highs._setDoubleOption('objective_target', value);
 
   /// Random seed used in HiGHS
   ///
   /// Default: `0`. Range: `[0, inf]`.
-  int get randomSeed => _highs.getIntOption('random_seed');
-  set randomSeed(int value) => _highs.setIntOption('random_seed', value);
+  int get randomSeed => _highs._getIntOption('random_seed');
+  set randomSeed(int value) => _highs._setIntOption('random_seed', value);
 
   /// Exponent of power-of-two objective scaling for model
   ///
   /// Default: `0`. Range: `[-inf, inf]`.
-  int get userObjectiveScale => _highs.getIntOption('user_objective_scale');
+  int get userObjectiveScale => _highs._getIntOption('user_objective_scale');
   set userObjectiveScale(int value) =>
-      _highs.setIntOption('user_objective_scale', value);
+      _highs._setIntOption('user_objective_scale', value);
 
   /// Exponent of power-of-two bound scaling for model
   ///
   /// Default: `0`. Range: `[-inf, inf]`.
-  int get userBoundScale => _highs.getIntOption('user_bound_scale');
+  int get userBoundScale => _highs._getIntOption('user_bound_scale');
   set userBoundScale(int value) =>
-      _highs.setIntOption('user_bound_scale', value);
+      _highs._setIntOption('user_bound_scale', value);
 
   /// Strategy for automatic LP solver selection when solver is "choose" and, for LPs without a basis in the MIP solver, when mip_lp_solver is "choose": 0 => Simplex only; 1 => Fitted model on columns, rows and nonzeros; 2 => Fitted model on ranked features
   ///
   /// Default: `0`. Range: `[0, 8]`.
-  int get solverSelectStrategy => _highs.getIntOption('solver_select_strategy');
+  int get solverSelectStrategy =>
+      _highs._getIntOption('solver_select_strategy');
   set solverSelectStrategy(int value) =>
-      _highs.setIntOption('solver_select_strategy', value);
+      _highs._setIntOption('solver_select_strategy', value);
 
   /// Strategy for simplex solver 0 => Choose; 1 => Dual (serial); 2 => Dual (SIP); 3 => Dual (PAMI); 4 => Primal
   ///
   /// Default: `1`. Range: `[0, 4]`.
-  int get simplexStrategy => _highs.getIntOption('simplex_strategy');
+  int get simplexStrategy => _highs._getIntOption('simplex_strategy');
   set simplexStrategy(int value) =>
-      _highs.setIntOption('simplex_strategy', value);
+      _highs._setIntOption('simplex_strategy', value);
 
   /// Simplex scaling strategy: off / choose / equilibration (default) / forced equilibration / max value (0/1/2/3/4)
   ///
   /// Default: `2`. Range: `[0, 4]`.
-  int get simplexScaleStrategy => _highs.getIntOption('simplex_scale_strategy');
+  int get simplexScaleStrategy =>
+      _highs._getIntOption('simplex_scale_strategy');
   set simplexScaleStrategy(int value) =>
-      _highs.setIntOption('simplex_scale_strategy', value);
+      _highs._setIntOption('simplex_scale_strategy', value);
 
   /// Strategy for simplex dual edge weights: Choose / Dantzig / Devex / Steepest Edge (-1/0/1/2)
   ///
   /// Default: `-1`. Range: `[-1, 2]`.
   int get simplexDualEdgeWeightStrategy =>
-      _highs.getIntOption('simplex_dual_edge_weight_strategy');
+      _highs._getIntOption('simplex_dual_edge_weight_strategy');
   set simplexDualEdgeWeightStrategy(int value) =>
-      _highs.setIntOption('simplex_dual_edge_weight_strategy', value);
+      _highs._setIntOption('simplex_dual_edge_weight_strategy', value);
 
   /// Strategy for simplex primal edge weights: Choose / Dantzig / Devex / Steepest Edge (-1/0/1/2)
   ///
   /// Default: `-1`. Range: `[-1, 2]`.
   int get simplexPrimalEdgeWeightStrategy =>
-      _highs.getIntOption('simplex_primal_edge_weight_strategy');
+      _highs._getIntOption('simplex_primal_edge_weight_strategy');
   set simplexPrimalEdgeWeightStrategy(int value) =>
-      _highs.setIntOption('simplex_primal_edge_weight_strategy', value);
+      _highs._setIntOption('simplex_primal_edge_weight_strategy', value);
 
   /// Iteration limit for simplex solver when solving LPs, but not subproblems in the MIP solver
   ///
   /// Default: `inf`. Range: `[0, inf]`.
   int get simplexIterationLimit =>
-      _highs.getIntOption('simplex_iteration_limit');
+      _highs._getIntOption('simplex_iteration_limit');
   set simplexIterationLimit(int value) =>
-      _highs.setIntOption('simplex_iteration_limit', value);
+      _highs._setIntOption('simplex_iteration_limit', value);
 
   /// Limit on the number of simplex UPDATE operations
   ///
   /// Default: `5000`. Range: `[0, inf]`.
-  int get simplexUpdateLimit => _highs.getIntOption('simplex_update_limit');
+  int get simplexUpdateLimit => _highs._getIntOption('simplex_update_limit');
   set simplexUpdateLimit(int value) =>
-      _highs.setIntOption('simplex_update_limit', value);
+      _highs._setIntOption('simplex_update_limit', value);
 
   /// Maximum level of concurrency in parallel simplex
   ///
   /// Default: `8`. Range: `[1, 8]`.
   int get simplexMaxConcurrency =>
-      _highs.getIntOption('simplex_max_concurrency');
+      _highs._getIntOption('simplex_max_concurrency');
   set simplexMaxConcurrency(int value) =>
-      _highs.setIntOption('simplex_max_concurrency', value);
+      _highs._setIntOption('simplex_max_concurrency', value);
 
   /// Frequency of the (per-iteration) simplex callback
   ///
   /// Default: `100`. Range: `[1, inf]`.
   int get simplexCallbackFrequency =>
-      _highs.getIntOption('simplex_callback_frequency');
+      _highs._getIntOption('simplex_callback_frequency');
   set simplexCallbackFrequency(int value) =>
-      _highs.setIntOption('simplex_callback_frequency', value);
+      _highs._setIntOption('simplex_callback_frequency', value);
 
   /// Enables or disables solver output
   ///
   /// Default: `true`.
-  bool get outputFlag => _highs.getBoolOption('output_flag');
-  set outputFlag(bool value) => _highs.setBoolOption('output_flag', value);
+  bool get outputFlag => _highs._getBoolOption('output_flag');
+  set outputFlag(bool value) => _highs._setBoolOption('output_flag', value);
 
   /// Enables or disables console logging
   ///
   /// Default: `true`.
-  bool get logToConsole => _highs.getBoolOption('log_to_console');
-  set logToConsole(bool value) => _highs.setBoolOption('log_to_console', value);
+  bool get logToConsole => _highs._getBoolOption('log_to_console');
+  set logToConsole(bool value) =>
+      _highs._setBoolOption('log_to_console', value);
 
   /// Log file
   ///
   /// Default: `""`.
-  String get logFile => _highs.getStringOption('log_file');
-  set logFile(String value) => _highs.setStringOption('log_file', value);
+  String get logFile => _highs._getStringOption('log_file');
+  set logFile(String value) => _highs._setStringOption('log_file', value);
 
   /// Write the model to a file
   ///
   /// Default: `false`.
-  bool get writeModelToFile => _highs.getBoolOption('write_model_to_file');
+  bool get writeModelToFile => _highs._getBoolOption('write_model_to_file');
   set writeModelToFile(bool value) =>
-      _highs.setBoolOption('write_model_to_file', value);
+      _highs._setBoolOption('write_model_to_file', value);
 
   /// Write the presolved model to a file
   ///
   /// Default: `false`.
   bool get writePresolvedModelToFile =>
-      _highs.getBoolOption('write_presolved_model_to_file');
+      _highs._getBoolOption('write_presolved_model_to_file');
   set writePresolvedModelToFile(bool value) =>
-      _highs.setBoolOption('write_presolved_model_to_file', value);
+      _highs._setBoolOption('write_presolved_model_to_file', value);
 
   /// Write the primal and dual solution to a file
   ///
   /// Default: `false`.
   bool get writeSolutionToFile =>
-      _highs.getBoolOption('write_solution_to_file');
+      _highs._getBoolOption('write_solution_to_file');
   set writeSolutionToFile(bool value) =>
-      _highs.setBoolOption('write_solution_to_file', value);
+      _highs._setBoolOption('write_solution_to_file', value);
 
   /// Style of solution file (raw = computer-readable, pretty = human-readable): -1 => HiGHS old raw (deprecated); 0 => HiGHS raw; 1 => HiGHS pretty; 2 => Glpsol raw; 3 => Glpsol pretty; 4 => HiGHS sparse raw; 5 => HiGHS partial raw
   ///
   /// Default: `0`. Range: `[-1, 5]`.
-  int get writeSolutionStyle => _highs.getIntOption('write_solution_style');
+  int get writeSolutionStyle => _highs._getIntOption('write_solution_style');
   set writeSolutionStyle(int value) =>
-      _highs.setIntOption('write_solution_style', value);
+      _highs._setIntOption('write_solution_style', value);
 
   /// Location of cost row for Glpsol file: -2 => Last; -1 => None; 0 => None if empty, otherwise data file location; 1 <= n <= num_row => Location n; n > num_row => Last
   ///
   /// Default: `0`. Range: `[-2, inf]`.
   int get glpsolCostRowLocation =>
-      _highs.getIntOption('glpsol_cost_row_location');
+      _highs._getIntOption('glpsol_cost_row_location');
   set glpsolCostRowLocation(int value) =>
-      _highs.setIntOption('glpsol_cost_row_location', value);
+      _highs._setIntOption('glpsol_cost_row_location', value);
 
   /// Read solution file
   ///
   /// Default: `""`.
-  String get readSolutionFile => _highs.getStringOption('read_solution_file');
+  String get readSolutionFile => _highs._getStringOption('read_solution_file');
   set readSolutionFile(String value) =>
-      _highs.setStringOption('read_solution_file', value);
+      _highs._setStringOption('read_solution_file', value);
 
   /// Read basis file
   ///
   /// Default: `""`.
-  String get readBasisFile => _highs.getStringOption('read_basis_file');
+  String get readBasisFile => _highs._getStringOption('read_basis_file');
   set readBasisFile(String value) =>
-      _highs.setStringOption('read_basis_file', value);
+      _highs._setStringOption('read_basis_file', value);
 
   /// Write model file
   ///
   /// Default: `""`.
-  String get writeModelFile => _highs.getStringOption('write_model_file');
+  String get writeModelFile => _highs._getStringOption('write_model_file');
   set writeModelFile(String value) =>
-      _highs.setStringOption('write_model_file', value);
+      _highs._setStringOption('write_model_file', value);
 
   /// Write solution file
   ///
   /// Default: `""`.
-  String get solutionFile => _highs.getStringOption('solution_file');
+  String get solutionFile => _highs._getStringOption('solution_file');
   set solutionFile(String value) =>
-      _highs.setStringOption('solution_file', value);
+      _highs._setStringOption('solution_file', value);
 
   /// Write basis file
   ///
   /// Default: `""`.
-  String get writeBasisFile => _highs.getStringOption('write_basis_file');
+  String get writeBasisFile => _highs._getStringOption('write_basis_file');
   set writeBasisFile(String value) =>
-      _highs.setStringOption('write_basis_file', value);
+      _highs._setStringOption('write_basis_file', value);
 
   /// Write presolved model file
   ///
   /// Default: `""`.
   String get writePresolvedModelFile =>
-      _highs.getStringOption('write_presolved_model_file');
+      _highs._getStringOption('write_presolved_model_file');
   set writePresolvedModelFile(String value) =>
-      _highs.setStringOption('write_presolved_model_file', value);
+      _highs._setStringOption('write_presolved_model_file', value);
 
   /// Write IIS model file
   ///
   /// Default: `""`.
   String get writeIisModelFile =>
-      _highs.getStringOption('write_iis_model_file');
+      _highs._getStringOption('write_iis_model_file');
   set writeIisModelFile(String value) =>
-      _highs.setStringOption('write_iis_model_file', value);
+      _highs._setStringOption('write_iis_model_file', value);
 
   /// Presolve mode 0 => default; 1 => initial sweep; 2 => light; 3 => full
   ///
   /// Default: `0`. Range: `[0, 3]`.
-  int get presolveMode => _highs.getIntOption('presolve_mode');
-  set presolveMode(int value) => _highs.setIntOption('presolve_mode', value);
+  int get presolveMode => _highs._getIntOption('presolve_mode');
+  set presolveMode(int value) => _highs._setIntOption('presolve_mode', value);
 
   /// Whether MIP symmetry should be detected
   ///
   /// Default: `true`.
-  bool get mipDetectSymmetry => _highs.getBoolOption('mip_detect_symmetry');
+  bool get mipDetectSymmetry => _highs._getBoolOption('mip_detect_symmetry');
   set mipDetectSymmetry(bool value) =>
-      _highs.setBoolOption('mip_detect_symmetry', value);
+      _highs._setBoolOption('mip_detect_symmetry', value);
 
   /// Whether MIP restart is permitted
   ///
   /// Default: `true`.
-  bool get mipAllowRestart => _highs.getBoolOption('mip_allow_restart');
+  bool get mipAllowRestart => _highs._getBoolOption('mip_allow_restart');
   set mipAllowRestart(bool value) =>
-      _highs.setBoolOption('mip_allow_restart', value);
+      _highs._setBoolOption('mip_allow_restart', value);
 
   /// MIP solver max number of nodes
   ///
   /// Default: `inf`. Range: `[0, inf]`.
-  int get mipMaxNodes => _highs.getIntOption('mip_max_nodes');
-  set mipMaxNodes(int value) => _highs.setIntOption('mip_max_nodes', value);
+  int get mipMaxNodes => _highs._getIntOption('mip_max_nodes');
+  set mipMaxNodes(int value) => _highs._setIntOption('mip_max_nodes', value);
 
   /// MIP solver max number of nodes where estimate is above cutoff bound
   ///
   /// Default: `inf`. Range: `[0, inf]`.
-  int get mipMaxStallNodes => _highs.getIntOption('mip_max_stall_nodes');
+  int get mipMaxStallNodes => _highs._getIntOption('mip_max_stall_nodes');
   set mipMaxStallNodes(int value) =>
-      _highs.setIntOption('mip_max_stall_nodes', value);
+      _highs._setIntOption('mip_max_stall_nodes', value);
 
   /// MIP solver max number of nodes when completing a partial MIP start
   ///
   /// Default: `500`. Range: `[0, inf]`.
-  int get mipMaxStartNodes => _highs.getIntOption('mip_max_start_nodes');
+  int get mipMaxStartNodes => _highs._getIntOption('mip_max_start_nodes');
   set mipMaxStartNodes(int value) =>
-      _highs.setIntOption('mip_max_start_nodes', value);
+      _highs._setIntOption('mip_max_start_nodes', value);
 
   /// Whether improving MIP solutions should be saved
   ///
   /// Default: `false`.
   bool get mipImprovingSolutionSave =>
-      _highs.getBoolOption('mip_improving_solution_save');
+      _highs._getBoolOption('mip_improving_solution_save');
   set mipImprovingSolutionSave(bool value) =>
-      _highs.setBoolOption('mip_improving_solution_save', value);
+      _highs._setBoolOption('mip_improving_solution_save', value);
 
   /// Whether improving MIP solutions should be reported in sparse format
   ///
   /// Default: `false`.
   bool get mipImprovingSolutionReportSparse =>
-      _highs.getBoolOption('mip_improving_solution_report_sparse');
+      _highs._getBoolOption('mip_improving_solution_report_sparse');
   set mipImprovingSolutionReportSparse(bool value) =>
-      _highs.setBoolOption('mip_improving_solution_report_sparse', value);
+      _highs._setBoolOption('mip_improving_solution_report_sparse', value);
 
   /// File for reporting improving MIP solutions: not reported for an empty string \"\"
   ///
   /// Default: `""`.
   String get mipImprovingSolutionFile =>
-      _highs.getStringOption('mip_improving_solution_file');
+      _highs._getStringOption('mip_improving_solution_file');
   set mipImprovingSolutionFile(String value) =>
-      _highs.setStringOption('mip_improving_solution_file', value);
+      _highs._setStringOption('mip_improving_solution_file', value);
 
   /// Whether MIP presolve is only applied at the root node
   ///
   /// Default: `false`.
   bool get mipRootPresolveOnly =>
-      _highs.getBoolOption('mip_root_presolve_only');
+      _highs._getBoolOption('mip_root_presolve_only');
   set mipRootPresolveOnly(bool value) =>
-      _highs.setBoolOption('mip_root_presolve_only', value);
+      _highs._setBoolOption('mip_root_presolve_only', value);
 
   /// Level of lifting for probing that is used
   ///
   /// Default: `-1`. Range: `[-1, inf]`.
   int get mipLiftingForProbing =>
-      _highs.getIntOption('mip_lifting_for_probing');
+      _highs._getIntOption('mip_lifting_for_probing');
   set mipLiftingForProbing(int value) =>
-      _highs.setIntOption('mip_lifting_for_probing', value);
+      _highs._setIntOption('mip_lifting_for_probing', value);
 
   /// MIP solver max number of leaf nodes
   ///
   /// Default: `inf`. Range: `[0, inf]`.
-  int get mipMaxLeaves => _highs.getIntOption('mip_max_leaves');
-  set mipMaxLeaves(int value) => _highs.setIntOption('mip_max_leaves', value);
+  int get mipMaxLeaves => _highs._getIntOption('mip_max_leaves');
+  set mipMaxLeaves(int value) => _highs._setIntOption('mip_max_leaves', value);
 
   /// Limit on the number of improving solutions found to stop the MIP solver prematurely
   ///
   /// Default: `inf`. Range: `[1, inf]`.
-  int get mipMaxImprovingSols => _highs.getIntOption('mip_max_improving_sols');
+  int get mipMaxImprovingSols => _highs._getIntOption('mip_max_improving_sols');
   set mipMaxImprovingSols(int value) =>
-      _highs.setIntOption('mip_max_improving_sols', value);
+      _highs._setIntOption('mip_max_improving_sols', value);
 
   /// Maximal age of dynamic LP rows before they are removed from the LP relaxation in the MIP solver
   ///
   /// Default: `10`. Range: `[0, 32767]`.
-  int get mipLpAgeLimit => _highs.getIntOption('mip_lp_age_limit');
+  int get mipLpAgeLimit => _highs._getIntOption('mip_lp_age_limit');
   set mipLpAgeLimit(int value) =>
-      _highs.setIntOption('mip_lp_age_limit', value);
+      _highs._setIntOption('mip_lp_age_limit', value);
 
   /// Maximal age of rows in the MIP solver cutpool before they are deleted
   ///
   /// Default: `30`. Range: `[0, 1000]`.
-  int get mipPoolAgeLimit => _highs.getIntOption('mip_pool_age_limit');
+  int get mipPoolAgeLimit => _highs._getIntOption('mip_pool_age_limit');
   set mipPoolAgeLimit(int value) =>
-      _highs.setIntOption('mip_pool_age_limit', value);
+      _highs._setIntOption('mip_pool_age_limit', value);
 
   /// Soft limit on the number of rows in the MIP solver cutpool for dynamic age adjustment
   ///
   /// Default: `10000`. Range: `[1, inf]`.
-  int get mipPoolSoftLimit => _highs.getIntOption('mip_pool_soft_limit');
+  int get mipPoolSoftLimit => _highs._getIntOption('mip_pool_soft_limit');
   set mipPoolSoftLimit(int value) =>
-      _highs.setIntOption('mip_pool_soft_limit', value);
+      _highs._setIntOption('mip_pool_soft_limit', value);
 
   /// Minimal number of observations before MIP solver pseudo costs are considered reliable
   ///
   /// Default: `8`. Range: `[0, inf]`.
-  int get mipPscostMinreliable => _highs.getIntOption('mip_pscost_minreliable');
+  int get mipPscostMinreliable =>
+      _highs._getIntOption('mip_pscost_minreliable');
   set mipPscostMinreliable(int value) =>
-      _highs.setIntOption('mip_pscost_minreliable', value);
+      _highs._setIntOption('mip_pscost_minreliable', value);
 
   /// Minimal number of entries in the MIP solver cliquetable before neighbourhood queries of the conflict graph use parallel processing
   ///
   /// Default: `100000`. Range: `[0, inf]`.
   int get mipMinCliquetableEntriesForParallelism =>
-      _highs.getIntOption('mip_min_cliquetable_entries_for_parallelism');
-  set mipMinCliquetableEntriesForParallelism(int value) =>
-      _highs.setIntOption('mip_min_cliquetable_entries_for_parallelism', value);
+      _highs._getIntOption('mip_min_cliquetable_entries_for_parallelism');
+  set mipMinCliquetableEntriesForParallelism(int value) => _highs._setIntOption(
+    'mip_min_cliquetable_entries_for_parallelism',
+    value,
+  );
 
   /// MIP integrality tolerance
   ///
   /// Default: `1e-06`. Range: `[1e-10, inf]`.
   double get mipFeasibilityTolerance =>
-      _highs.getDoubleOption('mip_feasibility_tolerance');
+      _highs._getDoubleOption('mip_feasibility_tolerance');
   set mipFeasibilityTolerance(double value) =>
-      _highs.setDoubleOption('mip_feasibility_tolerance', value);
+      _highs._setDoubleOption('mip_feasibility_tolerance', value);
 
   /// Effort spent for MIP heuristics
   ///
   /// Default: `0.05`. Range: `[0, 1]`.
   double get mipHeuristicEffort =>
-      _highs.getDoubleOption('mip_heuristic_effort');
+      _highs._getDoubleOption('mip_heuristic_effort');
   set mipHeuristicEffort(double value) =>
-      _highs.setDoubleOption('mip_heuristic_effort', value);
+      _highs._setDoubleOption('mip_heuristic_effort', value);
 
   /// Use the feasibility jump heuristic
   ///
   /// Default: `true`.
   bool get mipHeuristicRunFeasibilityJump =>
-      _highs.getBoolOption('mip_heuristic_run_feasibility_jump');
+      _highs._getBoolOption('mip_heuristic_run_feasibility_jump');
   set mipHeuristicRunFeasibilityJump(bool value) =>
-      _highs.setBoolOption('mip_heuristic_run_feasibility_jump', value);
+      _highs._setBoolOption('mip_heuristic_run_feasibility_jump', value);
 
   /// Use the RINS heuristic
   ///
   /// Default: `true`.
   bool get mipHeuristicRunRins =>
-      _highs.getBoolOption('mip_heuristic_run_rins');
+      _highs._getBoolOption('mip_heuristic_run_rins');
   set mipHeuristicRunRins(bool value) =>
-      _highs.setBoolOption('mip_heuristic_run_rins', value);
+      _highs._setBoolOption('mip_heuristic_run_rins', value);
 
   /// Use the RENS heuristic
   ///
   /// Default: `true`.
   bool get mipHeuristicRunRens =>
-      _highs.getBoolOption('mip_heuristic_run_rens');
+      _highs._getBoolOption('mip_heuristic_run_rens');
   set mipHeuristicRunRens(bool value) =>
-      _highs.setBoolOption('mip_heuristic_run_rens', value);
+      _highs._setBoolOption('mip_heuristic_run_rens', value);
 
   /// Use the rootReducedCost heuristic
   ///
   /// Default: `true`.
   bool get mipHeuristicRunRootReducedCost =>
-      _highs.getBoolOption('mip_heuristic_run_root_reduced_cost');
+      _highs._getBoolOption('mip_heuristic_run_root_reduced_cost');
   set mipHeuristicRunRootReducedCost(bool value) =>
-      _highs.setBoolOption('mip_heuristic_run_root_reduced_cost', value);
+      _highs._setBoolOption('mip_heuristic_run_root_reduced_cost', value);
 
   /// Use the ZI Round heuristic
   ///
   /// Default: `false`.
   bool get mipHeuristicRunZiRound =>
-      _highs.getBoolOption('mip_heuristic_run_zi_round');
+      _highs._getBoolOption('mip_heuristic_run_zi_round');
   set mipHeuristicRunZiRound(bool value) =>
-      _highs.setBoolOption('mip_heuristic_run_zi_round', value);
+      _highs._setBoolOption('mip_heuristic_run_zi_round', value);
 
   /// Use the Shifting heuristic
   ///
   /// Default: `false`.
   bool get mipHeuristicRunShifting =>
-      _highs.getBoolOption('mip_heuristic_run_shifting');
+      _highs._getBoolOption('mip_heuristic_run_shifting');
   set mipHeuristicRunShifting(bool value) =>
-      _highs.setBoolOption('mip_heuristic_run_shifting', value);
+      _highs._setBoolOption('mip_heuristic_run_shifting', value);
 
   /// Compute the analytic centre at the root node. If false, centre-based variable fixing and the central rounding heuristic are not used
   ///
   /// Default: `true`.
   bool get mipFindAnalyticCentre =>
-      _highs.getBoolOption('mip_find_analytic_centre');
+      _highs._getBoolOption('mip_find_analytic_centre');
   set mipFindAnalyticCentre(bool value) =>
-      _highs.setBoolOption('mip_find_analytic_centre', value);
+      _highs._setBoolOption('mip_find_analytic_centre', value);
 
   /// Whether cut separation at nodes other than the root node is permitted
   ///
   /// Default: `true`.
   bool get mipAllowCutSeparationAtNodes =>
-      _highs.getBoolOption('mip_allow_cut_separation_at_nodes');
+      _highs._getBoolOption('mip_allow_cut_separation_at_nodes');
   set mipAllowCutSeparationAtNodes(bool value) =>
-      _highs.setBoolOption('mip_allow_cut_separation_at_nodes', value);
+      _highs._setBoolOption('mip_allow_cut_separation_at_nodes', value);
 
   /// Tolerance on relative gap, |ub-lb|/|ub|, to determine whether optimality has been reached for a MIP instance
   ///
   /// Default: `0.0001`. Range: `[0, inf]`.
-  double get mipRelGap => _highs.getDoubleOption('mip_rel_gap');
-  set mipRelGap(double value) => _highs.setDoubleOption('mip_rel_gap', value);
+  double get mipRelGap => _highs._getDoubleOption('mip_rel_gap');
+  set mipRelGap(double value) => _highs._setDoubleOption('mip_rel_gap', value);
 
   /// Tolerance on absolute gap of MIP, |ub-lb|, to determine whether optimality has been reached for a MIP instance
   ///
   /// Default: `1e-06`. Range: `[0, inf]`.
-  double get mipAbsGap => _highs.getDoubleOption('mip_abs_gap');
-  set mipAbsGap(double value) => _highs.setDoubleOption('mip_abs_gap', value);
+  double get mipAbsGap => _highs._getDoubleOption('mip_abs_gap');
+  set mipAbsGap(double value) => _highs._setDoubleOption('mip_abs_gap', value);
 
   /// MIP minimum logging interval
   ///
   /// Default: `5`. Range: `[0, inf]`.
   double get mipMinLoggingInterval =>
-      _highs.getDoubleOption('mip_min_logging_interval');
+      _highs._getDoubleOption('mip_min_logging_interval');
   set mipMinLoggingInterval(double value) =>
-      _highs.setDoubleOption('mip_min_logging_interval', value);
+      _highs._setDoubleOption('mip_min_logging_interval', value);
 
   /// MIP LP solver: "choose", "simplex", "ipm", "ipx" or "hipo". Only "choose" allows solver_select_strategy to act
   ///
   /// Default: `"choose"`.
-  String get mipLpSolver => _highs.getStringOption('mip_lp_solver');
+  String get mipLpSolver => _highs._getStringOption('mip_lp_solver');
   set mipLpSolver(String value) =>
-      _highs.setStringOption('mip_lp_solver', value);
+      _highs._setStringOption('mip_lp_solver', value);
 
   /// MIP IPM solver: "choose", "ipx" or "hipo"
   ///
   /// Default: `"choose"`.
-  String get mipIpmSolver => _highs.getStringOption('mip_ipm_solver');
+  String get mipIpmSolver => _highs._getStringOption('mip_ipm_solver');
   set mipIpmSolver(String value) =>
-      _highs.setStringOption('mip_ipm_solver', value);
+      _highs._setStringOption('mip_ipm_solver', value);
 
   /// IPM optimality tolerance
   ///
   /// Default: `1e-08`. Range: `[1e-12, inf]`.
   double get ipmOptimalityTolerance =>
-      _highs.getDoubleOption('ipm_optimality_tolerance');
+      _highs._getDoubleOption('ipm_optimality_tolerance');
   set ipmOptimalityTolerance(double value) =>
-      _highs.setDoubleOption('ipm_optimality_tolerance', value);
+      _highs._setDoubleOption('ipm_optimality_tolerance', value);
 
   /// Simulate MIP search concurrency on a single thread
   ///
   /// Default: `false`.
   bool get mipSearchSimulateConcurrency =>
-      _highs.getBoolOption('mip_search_simulate_concurrency');
+      _highs._getBoolOption('mip_search_simulate_concurrency');
   set mipSearchSimulateConcurrency(bool value) =>
-      _highs.setBoolOption('mip_search_simulate_concurrency', value);
+      _highs._setBoolOption('mip_search_simulate_concurrency', value);
 
   /// Iteration limit for IPM solver
   ///
   /// Default: `inf`. Range: `[0, inf]`.
-  int get ipmIterationLimit => _highs.getIntOption('ipm_iteration_limit');
+  int get ipmIterationLimit => _highs._getIntOption('ipm_iteration_limit');
   set ipmIterationLimit(int value) =>
-      _highs.setIntOption('ipm_iteration_limit', value);
+      _highs._setIntOption('ipm_iteration_limit', value);
 
   /// HiPO Newton system: "choose", "augmented" or "normaleq"
   ///
   /// Default: `"choose"`.
-  String get hipoSystem => _highs.getStringOption('hipo_system');
-  set hipoSystem(String value) => _highs.setStringOption('hipo_system', value);
+  String get hipoSystem => _highs._getStringOption('hipo_system');
+  set hipoSystem(String value) => _highs._setStringOption('hipo_system', value);
 
   /// HiPO parallelism: "tree", "node", "both" or "choose"
   ///
   /// Default: `"choose"`.
-  String get hipoParallelType => _highs.getStringOption('hipo_parallel_type');
+  String get hipoParallelType => _highs._getStringOption('hipo_parallel_type');
   set hipoParallelType(String value) =>
-      _highs.setStringOption('hipo_parallel_type', value);
+      _highs._setStringOption('hipo_parallel_type', value);
 
   /// Bit mask to force parallel techniques in HiPO
   ///
   /// Default: `0`. Range: `[0, 1023]`.
-  int get hipoParallelForce => _highs.getIntOption('hipo_parallel_force');
+  int get hipoParallelForce => _highs._getIntOption('hipo_parallel_force');
   set hipoParallelForce(int value) =>
-      _highs.setIntOption('hipo_parallel_force', value);
+      _highs._setIntOption('hipo_parallel_force', value);
 
   /// Bit mask to forbid parallel techniques in HiPO
   ///
   /// Default: `0`. Range: `[0, 1023]`.
-  int get hipoParallelForbid => _highs.getIntOption('hipo_parallel_forbid');
+  int get hipoParallelForbid => _highs._getIntOption('hipo_parallel_forbid');
   set hipoParallelForbid(int value) =>
-      _highs.setIntOption('hipo_parallel_forbid', value);
+      _highs._setIntOption('hipo_parallel_forbid', value);
 
   /// HiPO matrix reordering: "choose", "metis", "amd" or "rcm"
   ///
   /// Default: `"choose"`.
-  String get hipoOrdering => _highs.getStringOption('hipo_ordering');
+  String get hipoOrdering => _highs._getStringOption('hipo_ordering');
   set hipoOrdering(String value) =>
-      _highs.setStringOption('hipo_ordering', value);
+      _highs._setStringOption('hipo_ordering', value);
 
   /// HiPO matrix factorisation: "choose", "multifrontal" or "uplooking"
   ///
   /// Default: `"choose"`.
-  String get hipoFactor => _highs.getStringOption('hipo_factor');
-  set hipoFactor(String value) => _highs.setStringOption('hipo_factor', value);
+  String get hipoFactor => _highs._getStringOption('hipo_factor');
+  set hipoFactor(String value) => _highs._setStringOption('hipo_factor', value);
 
   /// Block size for dense linear algebra within HiPO
   ///
   /// Default: `128`. Range: `[0, inf]`.
-  int get hipoBlockSize => _highs.getIntOption('hipo_block_size');
-  set hipoBlockSize(int value) => _highs.setIntOption('hipo_block_size', value);
+  int get hipoBlockSize => _highs._getIntOption('hipo_block_size');
+  set hipoBlockSize(int value) =>
+      _highs._setIntOption('hipo_block_size', value);
 
   /// Force OpenBLAS to run in serial when used by HiPO. This setting is process-wide, so affects any other use of OpenBLAS
   ///
   /// Default: `true`.
-  bool get hipoSerialBlas => _highs.getBoolOption('hipo_serial_blas');
+  bool get hipoSerialBlas => _highs._getBoolOption('hipo_serial_blas');
   set hipoSerialBlas(bool value) =>
-      _highs.setBoolOption('hipo_serial_blas', value);
+      _highs._setBoolOption('hipo_serial_blas', value);
 
   /// Iteration limit for PDLP solver
   ///
   /// Default: `inf`. Range: `[0, inf]`.
-  int get pdlpIterationLimit => _highs.getIntOption('pdlp_iteration_limit');
+  int get pdlpIterationLimit => _highs._getIntOption('pdlp_iteration_limit');
   set pdlpIterationLimit(int value) =>
-      _highs.setIntOption('pdlp_iteration_limit', value);
+      _highs._setIntOption('pdlp_iteration_limit', value);
 
   /// Scaling mode for PDLP solver (default = 5): 1 => Ruiz; 2 => L2; 4 => PC
   ///
   /// Default: `5`. Range: `[0, 7]`.
-  int get pdlpScalingMode => _highs.getIntOption('pdlp_scaling_mode');
+  int get pdlpScalingMode => _highs._getIntOption('pdlp_scaling_mode');
   set pdlpScalingMode(int value) =>
-      _highs.setIntOption('pdlp_scaling_mode', value);
+      _highs._setIntOption('pdlp_scaling_mode', value);
 
   /// Number of Ruiz scaling iteraitons for PDLP solver
   ///
   /// Default: `10`. Range: `[0, inf]`.
-  int get pdlpRuizIterations => _highs.getIntOption('pdlp_ruiz_iterations');
+  int get pdlpRuizIterations => _highs._getIntOption('pdlp_ruiz_iterations');
   set pdlpRuizIterations(int value) =>
-      _highs.setIntOption('pdlp_ruiz_iterations', value);
+      _highs._setIntOption('pdlp_ruiz_iterations', value);
 
   /// Restart strategy for PDLP solver: 0 => off; 1 => fixed; 2 => adaptive; 3 => Halpern
   ///
   /// Default: `2`. Range: `[0, 3]`.
-  int get pdlpRestartStrategy => _highs.getIntOption('pdlp_restart_strategy');
+  int get pdlpRestartStrategy => _highs._getIntOption('pdlp_restart_strategy');
   set pdlpRestartStrategy(int value) =>
-      _highs.setIntOption('pdlp_restart_strategy', value);
+      _highs._setIntOption('pdlp_restart_strategy', value);
 
   /// Restart mode for cuPDLP-C solver: 0 => none; 1 => GPU (default); 2 => CPU
   ///
   /// Default: `1`. Range: `[0, 2]`.
   int get pdlpCupdlpcRestartMethod =>
-      _highs.getIntOption('pdlp_cupdlpc_restart_method');
+      _highs._getIntOption('pdlp_cupdlpc_restart_method');
   set pdlpCupdlpcRestartMethod(int value) =>
-      _highs.setIntOption('pdlp_cupdlpc_restart_method', value);
+      _highs._setIntOption('pdlp_cupdlpc_restart_method', value);
 
   /// Step size strategy for PDLP solver: 0 => fixed; 1 => adaptive; 2 => Malitsky-Pock; 3 => PID
   ///
   /// Default: `1`. Range: `[0, 3]`.
   int get pdlpStepSizeStrategy =>
-      _highs.getIntOption('pdlp_step_size_strategy');
+      _highs._getIntOption('pdlp_step_size_strategy');
   set pdlpStepSizeStrategy(int value) =>
-      _highs.setIntOption('pdlp_step_size_strategy', value);
+      _highs._setIntOption('pdlp_step_size_strategy', value);
 
   /// PDLP optimality tolerance
   ///
   /// Default: `1e-07`. Range: `[1e-10, inf]`.
   double get pdlpOptimalityTolerance =>
-      _highs.getDoubleOption('pdlp_optimality_tolerance');
+      _highs._getDoubleOption('pdlp_optimality_tolerance');
   set pdlpOptimalityTolerance(double value) =>
-      _highs.setDoubleOption('pdlp_optimality_tolerance', value);
+      _highs._setDoubleOption('pdlp_optimality_tolerance', value);
 
   /// Use an oracle for the QP Hessian
   ///
   /// Default: `false`.
-  bool get testQpOracle => _highs.getBoolOption('test_qp_oracle');
-  set testQpOracle(bool value) => _highs.setBoolOption('test_qp_oracle', value);
+  bool get testQpOracle => _highs._getBoolOption('test_qp_oracle');
+  set testQpOracle(bool value) =>
+      _highs._setBoolOption('test_qp_oracle', value);
 
   /// Allow the active set QP solver to hot start
   ///
   /// Default: `false`.
-  bool get qpAllowHotStart => _highs.getBoolOption('qp_allow_hot_start');
+  bool get qpAllowHotStart => _highs._getBoolOption('qp_allow_hot_start');
   set qpAllowHotStart(bool value) =>
-      _highs.setBoolOption('qp_allow_hot_start', value);
+      _highs._setBoolOption('qp_allow_hot_start', value);
 
   /// Iteration limit for the active set QP solver
   ///
   /// Default: `inf`. Range: `[0, inf]`.
-  int get qpIterationLimit => _highs.getIntOption('qp_iteration_limit');
+  int get qpIterationLimit => _highs._getIntOption('qp_iteration_limit');
   set qpIterationLimit(int value) =>
-      _highs.setIntOption('qp_iteration_limit', value);
+      _highs._setIntOption('qp_iteration_limit', value);
 
   /// Nullspace limit for the active set QP solver
   ///
   /// Default: `4000`. Range: `[0, inf]`.
-  int get qpNullspaceLimit => _highs.getIntOption('qp_nullspace_limit');
+  int get qpNullspaceLimit => _highs._getIntOption('qp_nullspace_limit');
   set qpNullspaceLimit(int value) =>
-      _highs.setIntOption('qp_nullspace_limit', value);
+      _highs._setIntOption('qp_nullspace_limit', value);
 
   /// Regularization value added to the Hessian in the active set QP solver
   ///
   /// Default: `1e-07`. Range: `[0, inf]`.
   double get qpRegularizationValue =>
-      _highs.getDoubleOption('qp_regularization_value');
+      _highs._getDoubleOption('qp_regularization_value');
   set qpRegularizationValue(double value) =>
-      _highs.setDoubleOption('qp_regularization_value', value);
+      _highs._setDoubleOption('qp_regularization_value', value);
 
   /// Strategy for IIS calculation: 0 => Light test; 1 => Try dual ray; 2 => Try elastic LP; 4 => Find true IIS; 8 => Prioritise columns; 16 => Find relaxation IIS for MIP
   ///
   /// Default: `0`. Range: `[0, 31]`.
-  int get iisStrategy => _highs.getIntOption('iis_strategy');
-  set iisStrategy(int value) => _highs.setIntOption('iis_strategy', value);
+  int get iisStrategy => _highs._getIntOption('iis_strategy');
+  set iisStrategy(int value) => _highs._setIntOption('iis_strategy', value);
 
   /// Time limit for computing IIS (seconds)
   ///
   /// Default: `inf`. Range: `[0, inf]`.
-  double get iisTimeLimit => _highs.getDoubleOption('iis_time_limit');
+  double get iisTimeLimit => _highs._getDoubleOption('iis_time_limit');
   set iisTimeLimit(double value) =>
-      _highs.setDoubleOption('iis_time_limit', value);
+      _highs._setDoubleOption('iis_time_limit', value);
 
   /// Blend multiple objectives or apply lexicographically
   ///
   /// Default: `true`.
   bool get blendMultiObjectives =>
-      _highs.getBoolOption('blend_multi_objectives');
+      _highs._getBoolOption('blend_multi_objectives');
   set blendMultiObjectives(bool value) =>
-      _highs.setBoolOption('blend_multi_objectives', value);
+      _highs._setBoolOption('blend_multi_objectives', value);
+}
+
+/// Typed accessors for advanced HiGHS solver options.
+///
+/// String option values must not contain embedded NUL characters and their
+/// UTF-8 encoding must be at most 511 bytes (`kHighsMaximumStringLength - 1`).
+extension type HighsAdvancedOptions._(Highs _highs) {
+  /// Debugging level in HiGHS
+  ///
+  /// Default: `0`. Range: `[0, 3]`.
+  int get highsDebugLevel => _highs._getIntOption('highs_debug_level');
+  set highsDebugLevel(int value) =>
+      _highs._setIntOption('highs_debug_level', value);
+
+  /// Analysis level in HiGHS
+  ///
+  /// Default: `0`. Range: `[0, 511]`.
+  int get highsAnalysisLevel => _highs._getIntOption('highs_analysis_level');
+  set highsAnalysisLevel(int value) =>
+      _highs._setIntOption('highs_analysis_level', value);
+
+  /// Require a basis from automatic solver selection: simplex is used if the selected IPM solver doesn't yield one or reaches its iteration limit
+  ///
+  /// Default: `false`.
+  bool get solverSelectRequireBasis =>
+      _highs._getBoolOption('solver_select_require_basis');
+  set solverSelectRequireBasis(bool value) =>
+      _highs._setBoolOption('solver_select_require_basis', value);
+
+  /// Strategy for simplex crash: off / LTSSF / Bixby (0/1/2)
+  ///
+  /// Default: `0`. Range: `[0, 9]`.
+  int get simplexCrashStrategy =>
+      _highs._getIntOption('simplex_crash_strategy');
+  set simplexCrashStrategy(int value) =>
+      _highs._setIntOption('simplex_crash_strategy', value);
+
+  /// Minimum level of concurrency in parallel simplex
+  ///
+  /// Default: `1`. Range: `[1, 8]`.
+  int get simplexMinConcurrency =>
+      _highs._getIntOption('simplex_min_concurrency');
+  set simplexMinConcurrency(int value) =>
+      _highs._setIntOption('simplex_min_concurrency', value);
+
+  /// Suppression of time-based data in logging
+  ///
+  /// Default: `false`.
+  bool get timelessLog => _highs._getBoolOption('timeless_log');
+  set timelessLog(bool value) => _highs._setBoolOption('timeless_log', value);
+
+  /// Run iCrash
+  ///
+  /// Default: `false`.
+  bool get icrash => _highs._getBoolOption('icrash');
+  set icrash(bool value) => _highs._setBoolOption('icrash', value);
+
+  /// Dualize strategy for iCrash
+  ///
+  /// Default: `false`.
+  bool get icrashDualize => _highs._getBoolOption('icrash_dualize');
+  set icrashDualize(bool value) =>
+      _highs._setBoolOption('icrash_dualize', value);
+
+  /// Strategy for iCrash
+  ///
+  /// Default: `"ICA"`.
+  String get icrashStrategy => _highs._getStringOption('icrash_strategy');
+  set icrashStrategy(String value) =>
+      _highs._setStringOption('icrash_strategy', value);
+
+  /// iCrash starting weight
+  ///
+  /// Default: `0.001`. Range: `[1e-10, 1e+50]`.
+  double get icrashStartingWeight =>
+      _highs._getDoubleOption('icrash_starting_weight');
+  set icrashStartingWeight(double value) =>
+      _highs._setDoubleOption('icrash_starting_weight', value);
+
+  /// iCrash iterations
+  ///
+  /// Default: `30`. Range: `[0, 200]`.
+  int get icrashIterations => _highs._getIntOption('icrash_iterations');
+  set icrashIterations(int value) =>
+      _highs._setIntOption('icrash_iterations', value);
+
+  /// iCrash approximate minimization iterations
+  ///
+  /// Default: `50`. Range: `[0, 100]`.
+  int get icrashApproxIter => _highs._getIntOption('icrash_approx_iter');
+  set icrashApproxIter(int value) =>
+      _highs._setIntOption('icrash_approx_iter', value);
+
+  /// Exact subproblem solution for iCrash
+  ///
+  /// Default: `false`.
+  bool get icrashExact => _highs._getBoolOption('icrash_exact');
+  set icrashExact(bool value) => _highs._setBoolOption('icrash_exact', value);
+
+  /// Exact subproblem solution for iCrash
+  ///
+  /// Default: `false`.
+  bool get icrashBreakpoints => _highs._getBoolOption('icrash_breakpoints');
+  set icrashBreakpoints(bool value) =>
+      _highs._setBoolOption('icrash_breakpoints', value);
+
+  /// MIP solver reporting level
+  ///
+  /// Default: `1`. Range: `[0, 2]`.
+  int get mipReportLevel => _highs._getIntOption('mip_report_level');
+  set mipReportLevel(int value) =>
+      _highs._setIntOption('mip_report_level', value);
+
+  /// Stop HiPO if its predicted memory use exceeds what is available
+  ///
+  /// Default: `false`.
+  bool get hipoStopIfNoMemory =>
+      _highs._getBoolOption('hipo_stop_if_no_memory');
+  set hipoStopIfNoMemory(bool value) =>
+      _highs._setBoolOption('hipo_stop_if_no_memory', value);
+
+  /// Output development messages: 0 => none; 1 => info; 2 => detailed; 3 => verbose
+  ///
+  /// Default: `0`. Range: `[0, 3]`.
+  int get logDevLevel => _highs._getIntOption('log_dev_level');
+  set logDevLevel(int value) => _highs._setIntOption('log_dev_level', value);
+
+  /// Log the githash
+  ///
+  /// Default: `true`.
+  bool get logGithash => _highs._getBoolOption('log_githash');
+  set logGithash(bool value) => _highs._setBoolOption('log_githash', value);
+
+  /// Solve the relaxation of discrete model components
+  ///
+  /// Default: `false`.
+  bool get solveRelaxation => _highs._getBoolOption('solve_relaxation');
+  set solveRelaxation(bool value) =>
+      _highs._setBoolOption('solve_relaxation', value);
+
+  /// Allow ModelStatus::kUnboundedOrInfeasible
+  ///
+  /// Default: `false`.
+  bool get allowUnboundedOrInfeasible =>
+      _highs._getBoolOption('allow_unbounded_or_infeasible');
+  set allowUnboundedOrInfeasible(bool value) =>
+      _highs._setBoolOption('allow_unbounded_or_infeasible', value);
+
+  /// Use relaxed implied bounds from presolve: redundant option!
+  ///
+  /// Default: `false`.
+  bool get useImpliedBoundsFromPresolve =>
+      _highs._getBoolOption('use_implied_bounds_from_presolve');
+  set useImpliedBoundsFromPresolve(bool value) =>
+      _highs._setBoolOption('use_implied_bounds_from_presolve', value);
+
+  /// Prevents LP presolve steps for which postsolve cannot maintain a basis: redundant option!
+  ///
+  /// Default: `true`.
+  bool get lpPresolveRequiresBasisPostsolve =>
+      _highs._getBoolOption('lp_presolve_requires_basis_postsolve');
+  set lpPresolveRequiresBasisPostsolve(bool value) =>
+      _highs._setBoolOption('lp_presolve_requires_basis_postsolve', value);
+
+  /// Use the free format MPS file reader
+  ///
+  /// Default: `true`.
+  bool get mpsParserTypeFree => _highs._getBoolOption('mps_parser_type_free');
+  set mpsParserTypeFree(bool value) =>
+      _highs._setBoolOption('mps_parser_type_free', value);
+
+  /// Use any warm start that is available
+  ///
+  /// Default: `true`.
+  bool get useWarmStart => _highs._getBoolOption('use_warm_start');
+  set useWarmStart(bool value) =>
+      _highs._setBoolOption('use_warm_start', value);
+
+  /// Write an image of the constraint matrix to a file
+  ///
+  /// Default: `false`.
+  bool get writeMatrixImage => _highs._getBoolOption('write_matrix_image');
+  set writeMatrixImage(bool value) =>
+      _highs._setBoolOption('write_matrix_image', value);
+
+  /// Write an image of the Hessian to a file
+  ///
+  /// Default: `false`.
+  bool get writeHessianImage => _highs._getBoolOption('write_hessian_image');
+  set writeHessianImage(bool value) =>
+      _highs._setBoolOption('write_hessian_image', value);
+
+  /// For multiple N-rows in MPS files: delete rows / delete entries / keep rows (-1/0/1)
+  ///
+  /// Default: `-1`. Range: `[-1, 1]`.
+  int get keepNRows => _highs._getIntOption('keep_n_rows');
+  set keepNRows(int value) => _highs._setIntOption('keep_n_rows', value);
+
+  /// Scaling factor for costs
+  ///
+  /// Default: `0`. Range: `[-20, 20]`.
+  int get costScaleFactor => _highs._getIntOption('cost_scale_factor');
+  set costScaleFactor(int value) =>
+      _highs._setIntOption('cost_scale_factor', value);
+
+  /// Largest power-of-two factor permitted when scaling the constraint matrix
+  ///
+  /// Default: `20`. Range: `[0, 30]`.
+  int get allowedMatrixScaleFactor =>
+      _highs._getIntOption('allowed_matrix_scale_factor');
+  set allowedMatrixScaleFactor(int value) =>
+      _highs._setIntOption('allowed_matrix_scale_factor', value);
+
+  /// Largest power-of-two factor permitted when scaling the costs
+  ///
+  /// Default: `0`. Range: `[0, 20]`.
+  int get allowedCostScaleFactor =>
+      _highs._getIntOption('allowed_cost_scale_factor');
+  set allowedCostScaleFactor(int value) =>
+      _highs._setIntOption('allowed_cost_scale_factor', value);
+
+  /// Strategy for dualizing before IPX
+  ///
+  /// Default: `2`. Range: `[-1, 3]`.
+  int get ipxDualizeStrategy => _highs._getIntOption('ipx_dualize_strategy');
+  set ipxDualizeStrategy(int value) =>
+      _highs._setIntOption('ipx_dualize_strategy', value);
+
+  /// Strategy for dualizing before simplex
+  ///
+  /// Default: `-1`. Range: `[-1, 1]`.
+  int get simplexDualizeStrategy =>
+      _highs._getIntOption('simplex_dualize_strategy');
+  set simplexDualizeStrategy(int value) =>
+      _highs._setIntOption('simplex_dualize_strategy', value);
+
+  /// Strategy for permuting before simplex
+  ///
+  /// Default: `-1`. Range: `[-1, 1]`.
+  int get simplexPermuteStrategy =>
+      _highs._getIntOption('simplex_permute_strategy');
+  set simplexPermuteStrategy(int value) =>
+      _highs._setIntOption('simplex_permute_strategy', value);
+
+  /// Max level of dual simplex cleanup
+  ///
+  /// Default: `1`. Range: `[0, inf]`.
+  int get maxDualSimplexCleanupLevel =>
+      _highs._getIntOption('max_dual_simplex_cleanup_level');
+  set maxDualSimplexCleanupLevel(int value) =>
+      _highs._setIntOption('max_dual_simplex_cleanup_level', value);
+
+  /// Max level of dual simplex phase 1 cleanup
+  ///
+  /// Default: `2`. Range: `[0, inf]`.
+  int get maxDualSimplexPhase1CleanupLevel =>
+      _highs._getIntOption('max_dual_simplex_phase1_cleanup_level');
+  set maxDualSimplexPhase1CleanupLevel(int value) =>
+      _highs._setIntOption('max_dual_simplex_phase1_cleanup_level', value);
+
+  /// Strategy for PRICE in simplex
+  ///
+  /// Default: `3`. Range: `[0, 3]`.
+  int get simplexPriceStrategy =>
+      _highs._getIntOption('simplex_price_strategy');
+  set simplexPriceStrategy(int value) =>
+      _highs._setIntOption('simplex_price_strategy', value);
+
+  /// Strategy for solving unscaled LP in simplex
+  ///
+  /// Default: `1`. Range: `[0, 2]`.
+  int get simplexUnscaledSolutionStrategy =>
+      _highs._getIntOption('simplex_unscaled_solution_strategy');
+  set simplexUnscaledSolutionStrategy(int value) =>
+      _highs._setIntOption('simplex_unscaled_solution_strategy', value);
+
+  /// No unnecessary refactorization on simplex rebuild
+  ///
+  /// Default: `true`.
+  bool get noUnnecessaryRebuildRefactor =>
+      _highs._getBoolOption('no_unnecessary_rebuild_refactor');
+  set noUnnecessaryRebuildRefactor(bool value) =>
+      _highs._setBoolOption('no_unnecessary_rebuild_refactor', value);
+
+  /// Tolerance on solution error when considering refactorization on simplex rebuild
+  ///
+  /// Default: `1e-08`. Range: `[-inf, inf]`.
+  double get rebuildRefactorSolutionErrorTolerance =>
+      _highs._getDoubleOption('rebuild_refactor_solution_error_tolerance');
+  set rebuildRefactorSolutionErrorTolerance(double value) => _highs
+      ._setDoubleOption('rebuild_refactor_solution_error_tolerance', value);
+
+  /// Tolerance on dual steepest edge weight errors
+  ///
+  /// Default: `inf`. Range: `[0, inf]`.
+  double get dualSteepestEdgeWeightErrorTolerance =>
+      _highs._getDoubleOption('dual_steepest_edge_weight_error_tolerance');
+  set dualSteepestEdgeWeightErrorTolerance(double value) => _highs
+      ._setDoubleOption('dual_steepest_edge_weight_error_tolerance', value);
+
+  /// Threshold on dual steepest edge weight errors for Devex switch
+  ///
+  /// Default: `10`. Range: `[1, inf]`.
+  double get dualSteepestEdgeWeightLogErrorThreshold =>
+      _highs._getDoubleOption('dual_steepest_edge_weight_log_error_threshold');
+  set dualSteepestEdgeWeightLogErrorThreshold(double value) => _highs
+      ._setDoubleOption('dual_steepest_edge_weight_log_error_threshold', value);
+
+  /// Dual simplex cost perturbation multiplier: 0 => no perturbation
+  ///
+  /// Default: `1`. Range: `[0, inf]`.
+  double get dualSimplexCostPerturbationMultiplier =>
+      _highs._getDoubleOption('dual_simplex_cost_perturbation_multiplier');
+  set dualSimplexCostPerturbationMultiplier(double value) => _highs
+      ._setDoubleOption('dual_simplex_cost_perturbation_multiplier', value);
+
+  /// Primal simplex bound perturbation multiplier: 0 => no perturbation
+  ///
+  /// Default: `1`. Range: `[0, inf]`.
+  double get primalSimplexBoundPerturbationMultiplier =>
+      _highs._getDoubleOption('primal_simplex_bound_perturbation_multiplier');
+  set primalSimplexBoundPerturbationMultiplier(double value) => _highs
+      ._setDoubleOption('primal_simplex_bound_perturbation_multiplier', value);
+
+  /// Dual simplex pivot growth tolerance
+  ///
+  /// Default: `1e-09`. Range: `[1e-12, inf]`.
+  double get dualSimplexPivotGrowthTolerance =>
+      _highs._getDoubleOption('dual_simplex_pivot_growth_tolerance');
+  set dualSimplexPivotGrowthTolerance(double value) =>
+      _highs._setDoubleOption('dual_simplex_pivot_growth_tolerance', value);
+
+  /// Matrix factorization pivot threshold for substitutions in presolve
+  ///
+  /// Default: `0.01`. Range: `[0.0008, 0.5]`.
+  double get presolvePivotThreshold =>
+      _highs._getDoubleOption('presolve_pivot_threshold');
+  set presolvePivotThreshold(double value) =>
+      _highs._setDoubleOption('presolve_pivot_threshold', value);
+
+  /// Limit on number of presolve reductions -1 => no limit
+  ///
+  /// Default: `-1`. Range: `[-1, inf]`.
+  int get presolveReductionLimit =>
+      _highs._getIntOption('presolve_reduction_limit');
+  set presolveReductionLimit(int value) =>
+      _highs._setIntOption('presolve_reduction_limit', value);
+
+  /// Limit on number of further presolve reductions on restart in MIP solver -1 => no limit, otherwise, must be positive
+  ///
+  /// Default: `-1`. Range: `[-1, inf]`.
+  int get restartPresolveReductionLimit =>
+      _highs._getIntOption('restart_presolve_reduction_limit');
+  set restartPresolveReductionLimit(int value) =>
+      _highs._setIntOption('restart_presolve_reduction_limit', value);
+
+  /// Bit mask of presolve rules that are not allowed
+  ///
+  /// Default: `0`. Range: `[0, inf]`.
+  int get presolveRuleOff => _highs._getIntOption('presolve_rule_off');
+  set presolveRuleOff(int value) =>
+      _highs._setIntOption('presolve_rule_off', value);
+
+  /// Presolve rule to test - DEV only!
+  ///
+  /// Default: `0`. Range: `[0, 23]`.
+  int get presolveRuleTest => _highs._getIntOption('presolve_rule_test');
+  set presolveRuleTest(int value) =>
+      _highs._setIntOption('presolve_rule_test', value);
+
+  /// Log effectiveness of presolve rules for LP
+  ///
+  /// Default: `false`.
+  bool get presolveRuleLogging =>
+      _highs._getBoolOption('presolve_rule_logging');
+  set presolveRuleLogging(bool value) =>
+      _highs._setBoolOption('presolve_rule_logging', value);
+
+  /// Remove slacks after presolve: redundant option!
+  ///
+  /// Default: `false`.
+  bool get presolveRemoveSlacks =>
+      _highs._getBoolOption('presolve_remove_slacks');
+  set presolveRemoveSlacks(bool value) =>
+      _highs._setBoolOption('presolve_remove_slacks', value);
+
+  /// Fourier-Motzkin objective reformulation
+  ///
+  /// Default: `false`.
+  bool get presolveFmObjReformulation =>
+      _highs._getBoolOption('presolve_fm_obj_reformulation');
+  set presolveFmObjReformulation(bool value) =>
+      _highs._setBoolOption('presolve_fm_obj_reformulation', value);
+
+  /// Maximal fillin allowed for substitutions in presolve
+  ///
+  /// Default: `10`. Range: `[0, inf]`.
+  int get presolveSubstitutionMaxfillin =>
+      _highs._getIntOption('presolve_substitution_maxfillin');
+  set presolveSubstitutionMaxfillin(int value) =>
+      _highs._setIntOption('presolve_substitution_maxfillin', value);
+
+  /// Matrix factorization pivot threshold
+  ///
+  /// Default: `0.1`. Range: `[0.0008, 0.5]`.
+  double get factorPivotThreshold =>
+      _highs._getDoubleOption('factor_pivot_threshold');
+  set factorPivotThreshold(double value) =>
+      _highs._setDoubleOption('factor_pivot_threshold', value);
+
+  /// Matrix factorization pivot tolerance
+  ///
+  /// Default: `1e-10`. Range: `[0, 1]`.
+  double get factorPivotTolerance =>
+      _highs._getDoubleOption('factor_pivot_tolerance');
+  set factorPivotTolerance(double value) =>
+      _highs._setDoubleOption('factor_pivot_tolerance', value);
+
+  /// Tolerance to be satisfied before IPM crossover will start
+  ///
+  /// Default: `1e-08`. Range: `[1e-12, inf]`.
+  double get startCrossoverTolerance =>
+      _highs._getDoubleOption('start_crossover_tolerance');
+  set startCrossoverTolerance(double value) =>
+      _highs._setDoubleOption('start_crossover_tolerance', value);
+
+  /// Use original HFactor logic for sparse vs hyper-sparse TRANs
+  ///
+  /// Default: `true`.
+  bool get useOriginalHfactorLogic =>
+      _highs._getBoolOption('use_original_HFactor_logic');
+  set useOriginalHfactorLogic(bool value) =>
+      _highs._setBoolOption('use_original_HFactor_logic', value);
+
+  /// Check whether LP is candidate for LiDSE
+  ///
+  /// Default: `true`.
+  bool get lessInfeasibleDseCheck =>
+      _highs._getBoolOption('less_infeasible_DSE_check');
+  set lessInfeasibleDseCheck(bool value) =>
+      _highs._setBoolOption('less_infeasible_DSE_check', value);
+
+  /// Use LiDSE if LP has right properties
+  ///
+  /// Default: `true`.
+  bool get lessInfeasibleDseChooseRow =>
+      _highs._getBoolOption('less_infeasible_DSE_choose_row');
+  set lessInfeasibleDseChooseRow(bool value) =>
+      _highs._setBoolOption('less_infeasible_DSE_choose_row', value);
+
+  /// Perform centring steps or not
+  ///
+  /// Default: `false`.
+  bool get runCentring => _highs._getBoolOption('run_centring');
+  set runCentring(bool value) => _highs._setBoolOption('run_centring', value);
+
+  /// Maximum number of steps to use (default = 5) when computing the analytic centre
+  ///
+  /// Default: `5`. Range: `[0, inf]`.
+  int get maxCentringSteps => _highs._getIntOption('max_centring_steps');
+  set maxCentringSteps(int value) =>
+      _highs._setIntOption('max_centring_steps', value);
+
+  /// Centring stops when the ratio max(x_j*s_j) / min(x_j*s_j) is below this tolerance (default = 100)
+  ///
+  /// Default: `100`. Range: `[0, inf]`.
+  double get centringRatioTolerance =>
+      _highs._getDoubleOption('centring_ratio_tolerance');
+  set centringRatioTolerance(double value) =>
+      _highs._setDoubleOption('centring_ratio_tolerance', value);
 }

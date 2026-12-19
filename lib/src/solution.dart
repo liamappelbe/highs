@@ -12,26 +12,28 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-part of 'highs.dart';
+import 'dart:typed_data';
 
 /// Primal and dual solution vectors from a HiGHS solve.
 class HighsSolution {
   /// Primal variable values.
   final Float64List colValue;
 
-  /// Reduced costs (dual values for columns).
-  final Float64List colDual;
+  /// Reduced costs (dual values for columns), or `null` when no dual solution
+  /// is available (for example, after solving a MIP).
+  final Float64List? colDual;
 
   /// Primal row activity values (`A * x`).
   final Float64List rowValue;
 
-  /// Shadow prices (dual values for rows).
-  final Float64List rowDual;
+  /// Shadow prices (dual values for rows), or `null` when no dual solution is
+  /// available (for example, after solving a MIP).
+  final Float64List? rowDual;
 
   HighsSolution({
     required this.colValue,
-    required this.colDual,
+    this.colDual,
     required this.rowValue,
-    required this.rowDual,
+    this.rowDual,
   });
 }

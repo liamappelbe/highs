@@ -15,8 +15,36 @@
 import 'package:highs/highs.dart';
 import 'package:test/test.dart';
 
+void _expectMatrix(
+  Matrix mat, {
+  required int rows,
+  required int cols,
+  HighsMatrixFormat format = HighsMatrixFormat.colwise,
+  required List<int> start,
+  List<int> index = const [],
+  List<double> value = const [],
+}) {
+  expect(mat.rows, equals(rows));
+  expect(mat.cols, equals(cols));
+  expect(mat.format, equals(format));
+  expect(mat.nnz, equals(value.length));
+  expect(mat.start, equals(start));
+  expect(mat.index, equals(index));
+  expect(mat.value, equals(value));
+}
+
 void main() {
   group('Matrix', () {
+    test('storage views are immutable', () {
+      final mat = Matrix.fromDense([
+        [1.0, 2.0],
+        [3.0, 4.0],
+      ]);
+      expect(() => mat.start[0] = 99, throwsUnsupportedError);
+      expect(() => mat.index[0] = 99, throwsUnsupportedError);
+      expect(() => mat.value[0] = 99.0, throwsUnsupportedError);
+    });
+
     group('fromCsc', () {
       test('constructs valid CSC matrix', () {
         final colPointers = [0, 2, 4, 6];
@@ -35,107 +63,167 @@ void main() {
         rowIndices[0] = 99;
         values[0] = 99.0;
 
-        expect(mat.rows, equals(3));
-        expect(mat.cols, equals(3));
-        expect(mat.format, equals(HighsMatrixFormat.colwise));
-        expect(mat.nnz, equals(6));
-        expect(mat.start, equals([0, 2, 4, 6]));
-        expect(mat.index, equals([0, 2, 0, 1, 1, 2]));
-        expect(mat.value, equals([1.0, 5.0, 2.0, 3.0, 4.0, 6.0]));
+        _expectMatrix(
+          mat,
+          rows: 3,
+          cols: 3,
+          start: [0, 2, 4, 6],
+          index: [0, 2, 0, 1, 1, 2],
+          value: [1.0, 5.0, 2.0, 3.0, 4.0, 6.0],
+        );
       });
 
-      test('validates dimensions, pointers, and indices', () {
-        expect(
-          () => Matrix.fromCsc(
-            rows: -1,
-            cols: 2,
-            colPointers: [0, 0, 0],
-            rowIndices: [],
-            values: [],
-          ),
-          throwsArgumentError,
+      test('allows unsorted distinct row indices within a column', () {
+        final mat = Matrix.fromCsc(
+          rows: 3,
+          cols: 1,
+          colPointers: [0, 2],
+          rowIndices: [2, 0],
+          values: [5.0, 1.0],
         );
-        expect(
-          () => Matrix.fromCsc(
-            rows: 2,
-            cols: -1,
-            colPointers: [],
-            rowIndices: [],
-            values: [],
-          ),
-          throwsArgumentError,
-        );
-        expect(
-          () => Matrix.fromCsc(
-            rows: 2,
-            cols: 2,
-            colPointers: [0, 1],
-            rowIndices: [0],
-            values: [1.0],
-          ),
-          throwsArgumentError,
-        );
-        expect(
-          () => Matrix.fromCsc(
-            rows: 2,
-            cols: 2,
-            colPointers: [0, 1, 2],
-            rowIndices: [0],
-            values: [1.0, 2.0],
-          ),
-          throwsArgumentError,
-        );
-        expect(
-          () => Matrix.fromCsc(
-            rows: 2,
-            cols: 2,
-            colPointers: [1, 1, 1],
-            rowIndices: [0],
-            values: [1.0],
-          ),
-          throwsArgumentError,
-        );
-        expect(
-          () => Matrix.fromCsc(
-            rows: 2,
-            cols: 2,
-            colPointers: [0, 2, 1],
-            rowIndices: [0],
-            values: [1.0],
-          ),
-          throwsArgumentError,
-        );
-        expect(
-          () => Matrix.fromCsc(
-            rows: 2,
-            cols: 2,
-            colPointers: [0, 1, 3],
-            rowIndices: [0, 1],
-            values: [1.0, 2.0],
-          ),
-          throwsArgumentError,
-        );
-        expect(
-          () => Matrix.fromCsc(
-            rows: 2,
-            cols: 2,
-            colPointers: [0, 1, 1],
-            rowIndices: [-1],
-            values: [1.0],
-          ),
-          throwsRangeError,
-        );
-        expect(
-          () => Matrix.fromCsc(
-            rows: 2,
-            cols: 2,
-            colPointers: [0, 1, 1],
-            rowIndices: [2],
-            values: [1.0],
-          ),
-          throwsRangeError,
+        _expectMatrix(
+          mat,
+          rows: 3,
+          cols: 1,
+          start: [0, 2],
+          index: [2, 0],
+          value: [5.0, 1.0],
         );
       });
+
+      test(
+        'validates dimensions, pointers, indices, duplicates, and values',
+        () {
+          expect(
+            () => Matrix.fromCsc(
+              rows: -1,
+              cols: 2,
+              colPointers: [0, 0, 0],
+              rowIndices: [],
+              values: [],
+            ),
+            throwsArgumentError,
+          );
+          expect(
+            () => Matrix.fromCsc(
+              rows: 2,
+              cols: -1,
+              colPointers: [],
+              rowIndices: [],
+              values: [],
+            ),
+            throwsArgumentError,
+          );
+          expect(
+            () => Matrix.fromCsc(
+              rows: 0x80000000,
+              cols: 0,
+              colPointers: [0],
+              rowIndices: [],
+              values: [],
+            ),
+            throwsRangeError,
+          );
+          expect(
+            () => Matrix.fromCsc(
+              rows: 2,
+              cols: 2,
+              colPointers: [0, 1],
+              rowIndices: [0],
+              values: [1.0],
+            ),
+            throwsArgumentError,
+          );
+          expect(
+            () => Matrix.fromCsc(
+              rows: 2,
+              cols: 2,
+              colPointers: [0, 1, 2],
+              rowIndices: [0],
+              values: [1.0, 2.0],
+            ),
+            throwsArgumentError,
+          );
+          expect(
+            () => Matrix.fromCsc(
+              rows: 2,
+              cols: 2,
+              colPointers: [1, 1, 1],
+              rowIndices: [0],
+              values: [1.0],
+            ),
+            throwsArgumentError,
+          );
+          expect(
+            () => Matrix.fromCsc(
+              rows: 2,
+              cols: 2,
+              colPointers: [0, 2, 1],
+              rowIndices: [0],
+              values: [1.0],
+            ),
+            throwsArgumentError,
+          );
+          expect(
+            () => Matrix.fromCsc(
+              rows: 2,
+              cols: 2,
+              colPointers: [0, 1, 3],
+              rowIndices: [0, 1],
+              values: [1.0, 2.0],
+            ),
+            throwsArgumentError,
+          );
+          expect(
+            () => Matrix.fromCsc(
+              rows: 2,
+              cols: 2,
+              colPointers: [0, 1, 1],
+              rowIndices: [-1],
+              values: [1.0],
+            ),
+            throwsRangeError,
+          );
+          expect(
+            () => Matrix.fromCsc(
+              rows: 2,
+              cols: 2,
+              colPointers: [0, 1, 1],
+              rowIndices: [2],
+              values: [1.0],
+            ),
+            throwsRangeError,
+          );
+          // Duplicate row index in the same column.
+          expect(
+            () => Matrix.fromCsc(
+              rows: 2,
+              cols: 2,
+              colPointers: [0, 2, 2],
+              rowIndices: [1, 1],
+              values: [1.0, 2.0],
+            ),
+            throwsArgumentError,
+          );
+          // Non-finite values.
+          for (final bad in [
+            double.nan,
+            double.infinity,
+            double.negativeInfinity,
+          ]) {
+            expect(
+              () => Matrix.fromCsc(
+                rows: 1,
+                cols: 1,
+                colPointers: [0, 1],
+                rowIndices: [0],
+                values: [bad],
+              ),
+              throwsArgumentError,
+            );
+          }
+        },
+      );
     });
 
     group('fromCsr', () {
@@ -148,16 +236,18 @@ void main() {
           values: [1.0, 2.0, 3.0, 4.0],
         );
 
-        expect(mat.rows, equals(2));
-        expect(mat.cols, equals(3));
-        expect(mat.format, equals(HighsMatrixFormat.rowwise));
-        expect(mat.nnz, equals(4));
-        expect(mat.start, equals([0, 2, 4]));
-        expect(mat.index, equals([0, 2, 1, 2]));
-        expect(mat.value, equals([1.0, 2.0, 3.0, 4.0]));
+        _expectMatrix(
+          mat,
+          rows: 2,
+          cols: 3,
+          format: HighsMatrixFormat.rowwise,
+          start: [0, 2, 4],
+          index: [0, 2, 1, 2],
+          value: [1.0, 2.0, 3.0, 4.0],
+        );
       });
 
-      test('validates rowPointers length and colIndices bounds', () {
+      test('validates rowPointers, colIndices bounds, and duplicates', () {
         expect(
           () => Matrix.fromCsr(
             rows: 2,
@@ -178,104 +268,82 @@ void main() {
           ),
           throwsRangeError,
         );
+        expect(
+          () => Matrix.fromCsr(
+            rows: 2,
+            cols: 3,
+            rowPointers: [0, 2, 2],
+            colIndices: [0, 0],
+            values: [1.0, 2.0],
+          ),
+          throwsArgumentError,
+        );
       });
     });
 
-    group('zeros and identity', () {
-      test('zeros creates empty CSC and CSR matrices', () {
-        final csc = Matrix.zeros(2, 4);
-        expect(csc.rows, equals(2));
-        expect(csc.cols, equals(4));
-        expect(csc.format, equals(HighsMatrixFormat.colwise));
-        expect(csc.nnz, equals(0));
-        expect(csc.start, equals([0, 0, 0, 0, 0]));
-        expect(csc.index, isEmpty);
-        expect(csc.value, isEmpty);
-
-        final csr = Matrix.zeros(2, 4, format: HighsMatrixFormat.rowwise);
-        expect(csr.format, equals(HighsMatrixFormat.rowwise));
-        expect(csr.nnz, equals(0));
-        expect(csr.start, equals([0, 0, 0]));
+    group('zeros', () {
+      test('creates empty CSC and CSR matrices and validates dimensions', () {
+        _expectMatrix(
+          Matrix.zeros(2, 4),
+          rows: 2,
+          cols: 4,
+          start: [0, 0, 0, 0, 0],
+        );
+        _expectMatrix(
+          Matrix.zeros(2, 4, format: HighsMatrixFormat.rowwise),
+          rows: 2,
+          cols: 4,
+          format: HighsMatrixFormat.rowwise,
+          start: [0, 0, 0],
+        );
 
         expect(() => Matrix.zeros(-1, 2), throwsArgumentError);
         expect(() => Matrix.zeros(2, -1), throwsArgumentError);
-      });
-
-      test('identity creates diagonal ones in CSC and CSR', () {
-        final eye = Matrix.identity(3);
-        expect(eye.rows, equals(3));
-        expect(eye.cols, equals(3));
-        expect(eye.format, equals(HighsMatrixFormat.colwise));
-        expect(eye.nnz, equals(3));
-        expect(eye.start, equals([0, 1, 2, 3]));
-        expect(eye.index, equals([0, 1, 2]));
-        expect(eye.value, equals([1.0, 1.0, 1.0]));
-
-        final eyeCsr = Matrix.identity(0, format: HighsMatrixFormat.rowwise);
-        expect(eyeCsr.rows, equals(0));
-        expect(eyeCsr.cols, equals(0));
-        expect(eyeCsr.nnz, equals(0));
-        expect(eyeCsr.start, equals([0]));
-
-        expect(() => Matrix.identity(-1), throwsArgumentError);
+        expect(() => Matrix.zeros(0x80000000, 0), throwsRangeError);
+        expect(() => Matrix.zeros(0, 0x80000000), throwsRangeError);
       });
     });
 
     group('fromDense', () {
-      test('constructs CSC matrix for rectangular data', () {
-        final mat = Matrix.fromDense([
+      test('constructs CSC and CSR matrices for rectangular data', () {
+        final dense = [
           [1.0, 2.0, 0.0],
           [0.0, 3.0, 4.0],
-        ]);
-
-        expect(mat.rows, equals(2));
-        expect(mat.cols, equals(3));
-        expect(mat.format, equals(HighsMatrixFormat.colwise));
-        expect(mat.nnz, equals(4));
-        expect(mat.start, equals([0, 1, 3, 4]));
-        expect(mat.index, equals([0, 0, 1, 1]));
-        expect(mat.value, equals([1.0, 2.0, 3.0, 4.0]));
-      });
-
-      test('constructs CSR matrix for rectangular data', () {
-        final mat = Matrix.fromDense([
-          [1.0, 2.0, 0.0],
-          [0.0, 3.0, 4.0],
-        ], format: HighsMatrixFormat.rowwise);
-
-        expect(mat.rows, equals(2));
-        expect(mat.cols, equals(3));
-        expect(mat.format, equals(HighsMatrixFormat.rowwise));
-        expect(mat.nnz, equals(4));
-        expect(mat.start, equals([0, 2, 4]));
-        expect(mat.index, equals([0, 1, 1, 2]));
-        expect(mat.value, equals([1.0, 2.0, 3.0, 4.0]));
+        ];
+        _expectMatrix(
+          Matrix.fromDense(dense),
+          rows: 2,
+          cols: 3,
+          start: [0, 1, 3, 4],
+          index: [0, 0, 1, 1],
+          value: [1.0, 2.0, 3.0, 4.0],
+        );
+        _expectMatrix(
+          Matrix.fromDense(dense, format: HighsMatrixFormat.rowwise),
+          rows: 2,
+          cols: 3,
+          format: HighsMatrixFormat.rowwise,
+          start: [0, 2, 4],
+          index: [0, 1, 1, 2],
+          value: [1.0, 2.0, 3.0, 4.0],
+        );
       });
 
       test('handles all-zero and empty dense matrices', () {
-        final allZero = Matrix.fromDense([
-          [0.0, 0.0],
-          [0.0, 0.0],
-        ]);
-        expect(allZero.rows, equals(2));
-        expect(allZero.cols, equals(2));
-        expect(allZero.nnz, equals(0));
-        expect(allZero.start, equals([0, 0, 0]));
-
-        final empty = Matrix.fromDense([]);
-        expect(empty.rows, equals(0));
-        expect(empty.cols, equals(0));
-        expect(empty.nnz, equals(0));
-        expect(empty.start, equals([0]));
-
-        final emptyCols = Matrix.fromDense([[], []]);
-        expect(emptyCols.rows, equals(2));
-        expect(emptyCols.cols, equals(0));
-        expect(emptyCols.nnz, equals(0));
-        expect(emptyCols.start, equals([0]));
+        _expectMatrix(
+          Matrix.fromDense([
+            [0.0, 0.0],
+            [0.0, 0.0],
+          ]),
+          rows: 2,
+          cols: 2,
+          start: [0, 0, 0],
+        );
+        _expectMatrix(Matrix.fromDense([]), rows: 0, cols: 0, start: [0]);
+        _expectMatrix(Matrix.fromDense([[], []]), rows: 2, cols: 0, start: [0]);
       });
 
-      test('throws ArgumentError on jagged rows', () {
+      test('rejects jagged rows and non-finite entries', () {
         expect(
           () => Matrix.fromDense([
             [1.0, 2.0],
@@ -283,83 +351,94 @@ void main() {
           ]),
           throwsArgumentError,
         );
+        for (final bad in [
+          double.nan,
+          double.infinity,
+          double.negativeInfinity,
+        ]) {
+          expect(
+            () => Matrix.fromDense([
+              [1.0, bad],
+            ]),
+            throwsArgumentError,
+          );
+        }
       });
     });
 
     group('fromTriplets', () {
-      test('sorts unsorted triplets into CSC', () {
-        final mat = Matrix.fromTriplets(3, 3, [
-          (2, 2, 6.0),
-          (0, 0, 1.0),
-          (1, 1, 3.0),
-          (0, 1, 2.0),
-          (2, 0, 5.0),
-          (1, 2, 4.0),
-        ]);
+      test('sorts unsorted triplets into CSC and CSR', () {
+        _expectMatrix(
+          Matrix.fromTriplets(3, 3, [
+            (2, 2, 6.0),
+            (0, 0, 1.0),
+            (1, 1, 3.0),
+            (0, 1, 2.0),
+            (2, 0, 5.0),
+            (1, 2, 4.0),
+          ]),
+          rows: 3,
+          cols: 3,
+          start: [0, 2, 4, 6],
+          index: [0, 2, 0, 1, 1, 2],
+          value: [1.0, 5.0, 2.0, 3.0, 4.0, 6.0],
+        );
 
-        expect(mat.rows, equals(3));
-        expect(mat.cols, equals(3));
-        expect(mat.format, equals(HighsMatrixFormat.colwise));
-        expect(mat.nnz, equals(6));
-        expect(mat.start, equals([0, 2, 4, 6]));
-        expect(mat.index, equals([0, 2, 0, 1, 1, 2]));
-        expect(mat.value, equals([1.0, 5.0, 2.0, 3.0, 4.0, 6.0]));
-      });
-
-      test('sorts unsorted triplets into CSR', () {
-        final mat = Matrix.fromTriplets(2, 3, [
-          (1, 2, 4.0),
-          (0, 1, 2.0),
-          (1, 1, 3.0),
-          (0, 0, 1.0),
-        ], format: HighsMatrixFormat.rowwise);
-
-        expect(mat.rows, equals(2));
-        expect(mat.cols, equals(3));
-        expect(mat.format, equals(HighsMatrixFormat.rowwise));
-        expect(mat.nnz, equals(4));
-        expect(mat.start, equals([0, 2, 4]));
-        expect(mat.index, equals([0, 1, 1, 2]));
-        expect(mat.value, equals([1.0, 2.0, 3.0, 4.0]));
+        _expectMatrix(
+          Matrix.fromTriplets(2, 3, [
+            (1, 2, 4.0),
+            (0, 1, 2.0),
+            (1, 1, 3.0),
+            (0, 0, 1.0),
+          ], format: HighsMatrixFormat.rowwise),
+          rows: 2,
+          cols: 3,
+          format: HighsMatrixFormat.rowwise,
+          start: [0, 2, 4],
+          index: [0, 1, 1, 2],
+          value: [1.0, 2.0, 3.0, 4.0],
+        );
       });
 
       test('sums duplicate coordinates and drops zeros', () {
-        final mat = Matrix.fromTriplets(2, 3, [
-          (0, 0, 1.5),
-          (0, 0, 2.5),
-          (1, 0, 1.0),
-          (1, 0, -0.5),
-          (0, 1, 3.0),
-          (0, 1, -3.0), // Cancels to 0.0 -> dropped
-          (1, 2, 0.0), // Explicit 0.0 -> dropped
-          (0, 0, -1.0),
-        ]);
-
-        expect(mat.rows, equals(2));
-        expect(mat.cols, equals(3));
-        expect(mat.nnz, equals(2));
-        expect(mat.start, equals([0, 2, 2, 2]));
-        expect(mat.index, equals([0, 1]));
-        expect(mat.value, equals([3.0, 0.5]));
+        _expectMatrix(
+          Matrix.fromTriplets(2, 3, [
+            (0, 0, 1.5),
+            (0, 0, 2.5),
+            (1, 0, 1.0),
+            (1, 0, -0.5),
+            (0, 1, 3.0),
+            (0, 1, -3.0), // Cancels to 0.0 -> dropped
+            (1, 2, 0.0), // Explicit 0.0 -> dropped
+            (0, 0, -1.0),
+          ]),
+          rows: 2,
+          cols: 3,
+          start: [0, 2, 2, 2],
+          index: [0, 1],
+          value: [3.0, 0.5],
+        );
       });
 
       test('handles empty matrix and empty triplets', () {
-        final empty = Matrix.fromTriplets(0, 0, []);
-        expect(empty.rows, equals(0));
-        expect(empty.cols, equals(0));
-        expect(empty.nnz, equals(0));
-        expect(empty.start, equals([0]));
-
-        final sparseEmpty = Matrix.fromTriplets(3, 2, []);
-        expect(sparseEmpty.rows, equals(3));
-        expect(sparseEmpty.cols, equals(2));
-        expect(sparseEmpty.nnz, equals(0));
-        expect(sparseEmpty.start, equals([0, 0, 0]));
+        _expectMatrix(
+          Matrix.fromTriplets(0, 0, []),
+          rows: 0,
+          cols: 0,
+          start: [0],
+        );
+        _expectMatrix(
+          Matrix.fromTriplets(3, 2, []),
+          rows: 3,
+          cols: 2,
+          start: [0, 0, 0],
+        );
       });
 
-      test('validates dimensions and bounds', () {
+      test('validates dimensions, bounds, and finite values', () {
         expect(() => Matrix.fromTriplets(-1, 2, []), throwsArgumentError);
         expect(() => Matrix.fromTriplets(2, -1, []), throwsArgumentError);
+        expect(() => Matrix.fromTriplets(0x80000000, 0, []), throwsRangeError);
 
         expect(
           () => Matrix.fromTriplets(2, 2, [(-1, 0, 1.0)]),
@@ -376,6 +455,25 @@ void main() {
         expect(
           () => Matrix.fromTriplets(2, 2, [(0, 2, 1.0)]),
           throwsRangeError,
+        );
+
+        for (final bad in [
+          double.nan,
+          double.infinity,
+          double.negativeInfinity,
+        ]) {
+          expect(
+            () => Matrix.fromTriplets(2, 2, [(0, 0, bad)]),
+            throwsArgumentError,
+          );
+        }
+        // Sum overflows to infinity.
+        expect(
+          () => Matrix.fromTriplets(2, 2, [
+            (0, 0, double.maxFinite),
+            (0, 0, double.maxFinite),
+          ]),
+          throwsArgumentError,
         );
       });
     });

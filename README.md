@@ -33,14 +33,13 @@ void main() {
   final highs = Highs();
   try {
     highs.options.outputFlag = false;
-    final inf = highs.infinity;
 
     highs.passLp(
       colCost: [1.0, 1.0],
       colLower: [0.0, 1.0],
-      colUpper: [4.0, inf],
-      rowLower: [-inf, 5.0, 6.0],
-      rowUpper: [7.0, 15.0, inf],
+      colUpper: [4.0, double.infinity],
+      rowLower: [-double.infinity, 5.0, 6.0],
+      rowUpper: [7.0, 15.0, double.infinity],
       a: Matrix.fromDense([
         [0.0, 1.0],
         [1.0, 2.0],
@@ -71,13 +70,12 @@ void main() {
   final highs = Highs();
   try {
     highs.options.outputFlag = false;
-    final inf = highs.infinity;
 
     highs.passMip(
       colCost: [5.0, 4.0],
       colLower: [0.0, 0.0],
-      colUpper: [inf, inf],
-      rowLower: [-inf, -inf],
+      colUpper: [double.infinity, double.infinity],
+      rowLower: [-double.infinity, -double.infinity],
       rowUpper: [5.0, 45.0],
       a: Matrix.fromTriplets(2, 2, [
         (0, 0, 1.0),
@@ -105,8 +103,9 @@ void main() {
 
 - **Options**: Configure solver behavior through typed getters and setters on
   `highs.options` (for example `highs.options.outputFlag = false`,
-  `highs.options.timeLimit = 10.0`, `highs.options.mipRelGap = 1e-4`), or reset
-  them with `highs.options.reset()`.
+  `highs.options.timeLimit = 10.0`, `highs.options.mipRelGap = 1e-4`), access
+  advanced HiGHS options via `highs.options.advanced`, or reset all options
+  with `highs.options.reset()`.
 - **Info**: Inspect solver metrics after `run()` via `highs.info` (for example
   `highs.info.simplexIterationCount`, `highs.info.mipNodeCount`,
   `highs.info.mipGap`).

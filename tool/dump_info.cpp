@@ -35,22 +35,32 @@ extension type HighsInfo._(Highs _highs) {
     switch (rec->type) {
       case HighsInfoType::kInt:
         dart_type = "int";
-        getter = "getIntInfo";
+        getter = "_getIntInfo";
         break;
       case HighsInfoType::kInt64:
         dart_type = "int";
-        getter = "getInt64Info";
+        getter = "_getInt64Info";
         break;
       case HighsInfoType::kDouble:
         dart_type = "double";
-        getter = "getDoubleInfo";
+        getter = "_getDoubleInfo";
         break;
     }
 
     const std::string dart_name = toCamelCase(rec->name);
-    std::cout << "\n/// " << rec->description << "\n"
-              << dart_type << " get " << dart_name << " => _highs." << getter
-              << "('" << rec->name << "');\n";
+    const bool is_solution_status =
+        rec->name == "primal_solution_status" ||
+        rec->name == "dual_solution_status";
+    if (is_solution_status) {
+      std::cout << "\n/// " << rec->description << "\n"
+                << "HighsSolutionStatus get " << dart_name
+                << " => HighsSolutionStatus.fromValue(_highs." << getter
+                << "('" << rec->name << "'));\n";
+    } else {
+      std::cout << "\n/// " << rec->description << "\n"
+                << dart_type << " get " << dart_name << " => _highs." << getter
+                << "('" << rec->name << "');\n";
+    }
   }
 
   std::cout << "}\n";

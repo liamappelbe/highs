@@ -20,152 +20,157 @@ part of 'highs.dart';
 /// Typed read-only accessors for HiGHS solver info.
 extension type HighsInfo._(Highs _highs) {
   /// Iteration count for simplex solver
-  int get simplexIterationCount => _highs.getIntInfo('simplex_iteration_count');
+  int get simplexIterationCount =>
+      _highs._getIntInfo('simplex_iteration_count');
 
   /// Iteration count for IPM solver
-  int get ipmIterationCount => _highs.getIntInfo('ipm_iteration_count');
+  int get ipmIterationCount => _highs._getIntInfo('ipm_iteration_count');
 
   /// Iteration count for crossover
   int get crossoverIterationCount =>
-      _highs.getIntInfo('crossover_iteration_count');
+      _highs._getIntInfo('crossover_iteration_count');
 
   /// Iteration count for PDLP solver
-  int get pdlpIterationCount => _highs.getIntInfo('pdlp_iteration_count');
+  int get pdlpIterationCount => _highs._getIntInfo('pdlp_iteration_count');
 
   /// Iteration count for QP solver
-  int get qpIterationCount => _highs.getIntInfo('qp_iteration_count');
+  int get qpIterationCount => _highs._getIntInfo('qp_iteration_count');
 
   /// Model primal solution status: 0 => No solution; 1 => Infeasible point; 2 => Feasible point
-  int get primalSolutionStatus => _highs.getIntInfo('primal_solution_status');
+  HighsSolutionStatus get primalSolutionStatus => HighsSolutionStatus.fromValue(
+    _highs._getIntInfo('primal_solution_status'),
+  );
 
   /// Model dual solution status: 0 => No solution; 1 => Infeasible point; 2 => Feasible point
-  int get dualSolutionStatus => _highs.getIntInfo('dual_solution_status');
+  HighsSolutionStatus get dualSolutionStatus =>
+      HighsSolutionStatus.fromValue(_highs._getIntInfo('dual_solution_status'));
 
   /// Model basis validity: 0 => Invalid; 1 => Valid
-  int get basisValidity => _highs.getIntInfo('basis_validity');
+  int get basisValidity => _highs._getIntInfo('basis_validity');
 
   /// IPM centring status: 0 => None; 1 => Failed; 2 => Success
-  int get centringStatus => _highs.getIntInfo('centring_status');
+  int get centringStatus => _highs._getIntInfo('centring_status');
 
   /// Objective function value
   double get objectiveFunctionValue =>
-      _highs.getDoubleInfo('objective_function_value');
+      _highs._getDoubleInfo('objective_function_value');
 
   /// MIP solver node count
-  int get mipNodeCount => _highs.getInt64Info('mip_node_count');
+  int get mipNodeCount => _highs._getInt64Info('mip_node_count');
 
   /// MIP solver dual bound
-  double get mipDualBound => _highs.getDoubleInfo('mip_dual_bound');
+  double get mipDualBound => _highs._getDoubleInfo('mip_dual_bound');
 
   /// MIP solver gap (%)
-  double get mipGap => _highs.getDoubleInfo('mip_gap');
+  double get mipGap => _highs._getDoubleInfo('mip_gap');
 
   /// Max integrality violation
   double get maxIntegralityViolation =>
-      _highs.getDoubleInfo('max_integrality_violation');
+      _highs._getDoubleInfo('max_integrality_violation');
 
   /// Number of primal infeasibilities
   int get numPrimalInfeasibilities =>
-      _highs.getIntInfo('num_primal_infeasibilities');
+      _highs._getIntInfo('num_primal_infeasibilities');
 
   /// Maximum primal infeasibility
   double get maxPrimalInfeasibility =>
-      _highs.getDoubleInfo('max_primal_infeasibility');
+      _highs._getDoubleInfo('max_primal_infeasibility');
 
   /// Sum of primal infeasibilities
   double get sumPrimalInfeasibilities =>
-      _highs.getDoubleInfo('sum_primal_infeasibilities');
+      _highs._getDoubleInfo('sum_primal_infeasibilities');
 
   /// Number of semi infeasibilities
   int get numSemiInfeasibilities =>
-      _highs.getIntInfo('num_semi_infeasibilities');
+      _highs._getIntInfo('num_semi_infeasibilities');
 
   /// Maximum semi infeasibility
   double get maxSemiInfeasibility =>
-      _highs.getDoubleInfo('max_semi_infeasibility');
+      _highs._getDoubleInfo('max_semi_infeasibility');
 
   /// Sum of semi infeasibilities
   double get sumSemiInfeasibilities =>
-      _highs.getDoubleInfo('sum_semi_infeasibilities');
+      _highs._getDoubleInfo('sum_semi_infeasibilities');
 
   /// Number of dual infeasibilities
   int get numDualInfeasibilities =>
-      _highs.getIntInfo('num_dual_infeasibilities');
+      _highs._getIntInfo('num_dual_infeasibilities');
 
   /// Maximum dual infeasibility
   double get maxDualInfeasibility =>
-      _highs.getDoubleInfo('max_dual_infeasibility');
+      _highs._getDoubleInfo('max_dual_infeasibility');
 
   /// Sum of dual infeasibilities
   double get sumDualInfeasibilities =>
-      _highs.getDoubleInfo('sum_dual_infeasibilities');
+      _highs._getDoubleInfo('sum_dual_infeasibilities');
 
   /// Number of relative primal infeasibilities
   int get numRelativePrimalInfeasibilities =>
-      _highs.getIntInfo('num_relative_primal_infeasibilities');
+      _highs._getIntInfo('num_relative_primal_infeasibilities');
 
   /// Maximum relative primal infeasibility
   double get maxRelativePrimalInfeasibility =>
-      _highs.getDoubleInfo('max_relative_primal_infeasibility');
+      _highs._getDoubleInfo('max_relative_primal_infeasibility');
 
   /// Number of relative dual infeasibilities
   int get numRelativeDualInfeasibilities =>
-      _highs.getIntInfo('num_relative_dual_infeasibilities');
+      _highs._getIntInfo('num_relative_dual_infeasibilities');
 
   /// Maximum relative dual infeasibility
   double get maxRelativeDualInfeasibility =>
-      _highs.getDoubleInfo('max_relative_dual_infeasibility');
+      _highs._getDoubleInfo('max_relative_dual_infeasibility');
 
   /// Number of primal residual errors
   int get numPrimalResidualErrors =>
-      _highs.getIntInfo('num_primal_residual_errors');
+      _highs._getIntInfo('num_primal_residual_errors');
 
   /// Maximum primal residual error
   double get maxPrimalResidualError =>
-      _highs.getDoubleInfo('max_primal_residual_error');
+      _highs._getDoubleInfo('max_primal_residual_error');
 
   /// Number of dual residual errors
   int get numDualResidualErrors =>
-      _highs.getIntInfo('num_dual_residual_errors');
+      _highs._getIntInfo('num_dual_residual_errors');
 
   /// Maximum dual residual error
   double get maxDualResidualError =>
-      _highs.getDoubleInfo('max_dual_residual_error');
+      _highs._getDoubleInfo('max_dual_residual_error');
 
   /// Number of relative primal residual errors
   int get numRelativePrimalResidualErrors =>
-      _highs.getIntInfo('num_relative_primal_residual_errors');
+      _highs._getIntInfo('num_relative_primal_residual_errors');
 
   /// Maximum relative primal residual error
   double get maxRelativePrimalResidualError =>
-      _highs.getDoubleInfo('max_relative_primal_residual_error');
+      _highs._getDoubleInfo('max_relative_primal_residual_error');
 
   /// Number of relative dual residual errors
   int get numRelativeDualResidualErrors =>
-      _highs.getIntInfo('num_relative_dual_residual_errors');
+      _highs._getIntInfo('num_relative_dual_residual_errors');
 
   /// Maximum relative dual residual error
   double get maxRelativeDualResidualError =>
-      _highs.getDoubleInfo('max_relative_dual_residual_error');
+      _highs._getDoubleInfo('max_relative_dual_residual_error');
 
   /// Number of complementarity violations
   int get numComplementarityViolations =>
-      _highs.getIntInfo('num_complementarity_violations');
+      _highs._getIntInfo('num_complementarity_violations');
 
   /// Max complementarity violation
   double get maxComplementarityViolation =>
-      _highs.getDoubleInfo('max_complementarity_violation');
+      _highs._getDoubleInfo('max_complementarity_violation');
 
   /// Primal-dual objective error
   double get primalDualObjectiveError =>
-      _highs.getDoubleInfo('primal_dual_objective_error');
+      _highs._getDoubleInfo('primal_dual_objective_error');
 
   /// Primal-dual integral
-  double get primalDualIntegral => _highs.getDoubleInfo('primal_dual_integral');
+  double get primalDualIntegral =>
+      _highs._getDoubleInfo('primal_dual_integral');
 
   /// Active cost norm
-  double get activeCostNorm => _highs.getDoubleInfo('active_cost_norm');
+  double get activeCostNorm => _highs._getDoubleInfo('active_cost_norm');
 
   /// Active bound norm
-  double get activeBoundNorm => _highs.getDoubleInfo('active_bound_norm');
+  double get activeBoundNorm => _highs._getDoubleInfo('active_bound_norm');
 }

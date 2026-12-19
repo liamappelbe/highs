@@ -16,7 +16,43 @@ import 'dart:ffi' as ffi;
 
 import 'package:ffi/ffi.dart';
 import 'package:highs/highs.dart';
+import 'package:highs/src/util.dart';
 import 'package:test/test.dart';
+
+typedef _SampleLp = ({
+  int numCol,
+  int numRow,
+  int numNz,
+  ffi.Pointer<ffi.Double> colCost,
+  ffi.Pointer<ffi.Double> colLower,
+  ffi.Pointer<ffi.Double> colUpper,
+  ffi.Pointer<ffi.Double> rowLower,
+  ffi.Pointer<ffi.Double> rowUpper,
+  ffi.Pointer<HighsInt> aStart,
+  ffi.Pointer<HighsInt> aIndex,
+  ffi.Pointer<ffi.Double> aValue,
+});
+
+// min  x0 + x1
+// s.t. x1 <= 7
+//      5 <= x0 + 2*x1 <= 15
+//      6 <= 3*x0 + 2*x1
+//      0 <= x0 <= 4
+//      1 <= x1
+// Expected: optimal, x* = [0.5, 2.25], obj* = 2.75.
+_SampleLp _allocSampleLp(Arena arena) => (
+  numCol: 2,
+  numRow: 3,
+  numNz: 5,
+  colCost: copyDoubleList(arena, [1.0, 1.0]),
+  colLower: copyDoubleList(arena, [0.0, 1.0]),
+  colUpper: copyDoubleList(arena, [4.0, double.infinity]),
+  rowLower: copyDoubleList(arena, [double.negativeInfinity, 5.0, 6.0]),
+  rowUpper: copyDoubleList(arena, [7.0, 15.0, double.infinity]),
+  aStart: copyIntList(arena, [0, 2]),
+  aIndex: copyIntList(arena, [1, 2, 0, 1, 2]),
+  aValue: copyDoubleList(arena, [1.0, 3.0, 1.0, 2.0, 2.0]),
+);
 
 void main() {
   group('HiGHS bindings', () {
@@ -38,80 +74,31 @@ void main() {
     });
 
     test('solves LP with one-shot Highs_lpCall', () {
-      // min  x0 + x1
-      // s.t. x1 <= 7
-      //      5 <= x0 + 2*x1 <= 15
-      //      6 <= 3*x0 + 2*x1
-      //      0 <= x0 <= 4
-      //      1 <= x1
-      //
-      // Expected:
-      //   status: optimal
-      //   x* = [0.5, 2.25]
-      //   obj* = 2.75
       using((arena) {
-        const numCol = 2;
-        const numRow = 3;
-        const numNz = 5;
-
-        final colCost = arena<ffi.Double>(numCol)
-          ..[0] = 1.0
-          ..[1] = 1.0;
-        final colLower = arena<ffi.Double>(numCol)
-          ..[0] = 0.0
-          ..[1] = 1.0;
-        final colUpper = arena<ffi.Double>(numCol)
-          ..[0] = 4.0
-          ..[1] = double.infinity;
-
-        final rowLower = arena<ffi.Double>(numRow)
-          ..[0] = double.negativeInfinity
-          ..[1] = 5.0
-          ..[2] = 6.0;
-        final rowUpper = arena<ffi.Double>(numRow)
-          ..[0] = 7.0
-          ..[1] = 15.0
-          ..[2] = double.infinity;
-
-        final aStart = arena<HighsInt>(numCol)
-          ..[0] = 0
-          ..[1] = 2;
-        final aIndex = arena<HighsInt>(numNz)
-          ..[0] = 1
-          ..[1] = 2
-          ..[2] = 0
-          ..[3] = 1
-          ..[4] = 2;
-        final aValue = arena<ffi.Double>(numNz)
-          ..[0] = 1.0
-          ..[1] = 3.0
-          ..[2] = 1.0
-          ..[3] = 2.0
-          ..[4] = 2.0;
-
-        final colValue = arena<ffi.Double>(numCol);
-        final colDual = arena<ffi.Double>(numCol);
-        final rowValue = arena<ffi.Double>(numRow);
-        final rowDual = arena<ffi.Double>(numRow);
-        final colBasisStatus = arena<HighsInt>(numCol);
-        final rowBasisStatus = arena<HighsInt>(numRow);
+        final lp = _allocSampleLp(arena);
+        final colValue = arena<ffi.Double>(lp.numCol);
+        final colDual = arena<ffi.Double>(lp.numCol);
+        final rowValue = arena<ffi.Double>(lp.numRow);
+        final rowDual = arena<ffi.Double>(lp.numRow);
+        final colBasisStatus = arena<HighsInt>(lp.numCol);
+        final rowBasisStatus = arena<HighsInt>(lp.numRow);
         final modelStatus = arena<HighsInt>();
 
         final status = Highs_lpCall(
-          numCol,
-          numRow,
-          numNz,
+          lp.numCol,
+          lp.numRow,
+          lp.numNz,
           kHighsMatrixFormatColwise,
           kHighsObjSenseMinimize,
           0.0,
-          colCost,
-          colLower,
-          colUpper,
-          rowLower,
-          rowUpper,
-          aStart,
-          aIndex,
-          aValue,
+          lp.colCost,
+          lp.colLower,
+          lp.colUpper,
+          lp.rowLower,
+          lp.rowUpper,
+          lp.aStart,
+          lp.aIndex,
+          lp.aValue,
           colValue,
           colDual,
           rowValue,
@@ -133,72 +120,34 @@ void main() {
 
     test('solves LP with stateful Highs instance', () {
       using((arena) {
-        const numCol = 2;
-        const numRow = 3;
-        const numNz = 5;
-
-        final colCost = arena<ffi.Double>(numCol)
-          ..[0] = 1.0
-          ..[1] = 1.0;
-        final colLower = arena<ffi.Double>(numCol)
-          ..[0] = 0.0
-          ..[1] = 1.0;
-        final colUpper = arena<ffi.Double>(numCol)
-          ..[0] = 4.0
-          ..[1] = double.infinity;
-
-        final rowLower = arena<ffi.Double>(numRow)
-          ..[0] = double.negativeInfinity
-          ..[1] = 5.0
-          ..[2] = 6.0;
-        final rowUpper = arena<ffi.Double>(numRow)
-          ..[0] = 7.0
-          ..[1] = 15.0
-          ..[2] = double.infinity;
-
-        final aStart = arena<HighsInt>(numCol)
-          ..[0] = 0
-          ..[1] = 2;
-        final aIndex = arena<HighsInt>(numNz)
-          ..[0] = 1
-          ..[1] = 2
-          ..[2] = 0
-          ..[3] = 1
-          ..[4] = 2;
-        final aValue = arena<ffi.Double>(numNz)
-          ..[0] = 1.0
-          ..[1] = 3.0
-          ..[2] = 1.0
-          ..[3] = 2.0
-          ..[4] = 2.0;
-
+        final lp = _allocSampleLp(arena);
         final highs = Highs_create();
         expect(highs.address, isNonZero);
 
         try {
-          final outputFlag = 'output_flag'.toNativeUtf8(allocator: arena);
+          final outputFlag = toNativeCString(arena, 'output_flag');
           expect(
-            Highs_setBoolOptionValue(highs, outputFlag.cast(), 0),
+            Highs_setBoolOptionValue(highs, outputFlag, 0),
             equals(kHighsStatusOk),
           );
 
           expect(
             Highs_passLp(
               highs,
-              numCol,
-              numRow,
-              numNz,
+              lp.numCol,
+              lp.numRow,
+              lp.numNz,
               kHighsMatrixFormatColwise,
               kHighsObjSenseMinimize,
               0.0,
-              colCost,
-              colLower,
-              colUpper,
-              rowLower,
-              rowUpper,
-              aStart,
-              aIndex,
-              aValue,
+              lp.colCost,
+              lp.colLower,
+              lp.colUpper,
+              lp.rowLower,
+              lp.rowUpper,
+              lp.aStart,
+              lp.aIndex,
+              lp.aValue,
             ),
             equals(kHighsStatusOk),
           );
@@ -207,10 +156,10 @@ void main() {
           expect(Highs_getModelStatus(highs), equals(kHighsModelStatusOptimal));
           expect(Highs_getObjectiveValue(highs), closeTo(2.75, 1e-6));
 
-          final colValue = arena<ffi.Double>(numCol);
-          final colDual = arena<ffi.Double>(numCol);
-          final rowValue = arena<ffi.Double>(numRow);
-          final rowDual = arena<ffi.Double>(numRow);
+          final colValue = arena<ffi.Double>(lp.numCol);
+          final colDual = arena<ffi.Double>(lp.numCol);
+          final rowValue = arena<ffi.Double>(lp.numRow);
+          final rowDual = arena<ffi.Double>(lp.numRow);
 
           expect(
             Highs_getSolution(highs, colValue, colDual, rowValue, rowDual),
@@ -229,49 +178,11 @@ void main() {
       // s.t. x0 + 2*x1 >= 5
       //      3*x0 + 2*x1 >= 6
       //      0 <= x0 <= 4, 1 <= x1 <= 7, x0, x1 integer
-      //
-      // Expected:
-      //   status: optimal
-      //   x* = [1, 2], obj* = 8
+      // Expected: optimal, x* = [1, 2], obj* = 8.
       using((arena) {
         const numCol = 2;
         const numRow = 2;
         const numNz = 4;
-
-        final colCost = arena<ffi.Double>(numCol)
-          ..[0] = 2.0
-          ..[1] = 3.0;
-        final colLower = arena<ffi.Double>(numCol)
-          ..[0] = 0.0
-          ..[1] = 1.0;
-        final colUpper = arena<ffi.Double>(numCol)
-          ..[0] = 4.0
-          ..[1] = 7.0;
-
-        final rowLower = arena<ffi.Double>(numRow)
-          ..[0] = 5.0
-          ..[1] = 6.0;
-        final rowUpper = arena<ffi.Double>(numRow)
-          ..[0] = double.infinity
-          ..[1] = double.infinity;
-
-        final aStart = arena<HighsInt>(numCol)
-          ..[0] = 0
-          ..[1] = 2;
-        final aIndex = arena<HighsInt>(numNz)
-          ..[0] = 0
-          ..[1] = 1
-          ..[2] = 0
-          ..[3] = 1;
-        final aValue = arena<ffi.Double>(numNz)
-          ..[0] = 1.0
-          ..[1] = 3.0
-          ..[2] = 2.0
-          ..[3] = 2.0;
-
-        final integrality = arena<HighsInt>(numCol)
-          ..[0] = kHighsVarTypeInteger
-          ..[1] = kHighsVarTypeInteger;
 
         final colValue = arena<ffi.Double>(numCol);
         final rowValue = arena<ffi.Double>(numRow);
@@ -284,15 +195,15 @@ void main() {
           kHighsMatrixFormatColwise,
           kHighsObjSenseMinimize,
           0.0,
-          colCost,
-          colLower,
-          colUpper,
-          rowLower,
-          rowUpper,
-          aStart,
-          aIndex,
-          aValue,
-          integrality,
+          copyDoubleList(arena, [2.0, 3.0]),
+          copyDoubleList(arena, [0.0, 1.0]),
+          copyDoubleList(arena, [4.0, 7.0]),
+          copyDoubleList(arena, [5.0, 6.0]),
+          copyDoubleList(arena, [double.infinity, double.infinity]),
+          copyIntList(arena, [0, 2]),
+          copyIntList(arena, [0, 1, 0, 1]),
+          copyDoubleList(arena, [1.0, 3.0, 2.0, 2.0]),
+          copyIntList(arena, [kHighsVarTypeInteger, kHighsVarTypeInteger]),
           colValue,
           rowValue,
           modelStatus,
@@ -307,54 +218,13 @@ void main() {
 
     test('solves QP with one-shot Highs_qpCall', () {
       // min  1/2 x' [4 1; 1 2] x + [1 1]' x
-      // s.t. x0 + x1 = 1
-      //      0 <= x0 <= 0.7
-      //      0 <= x1 <= 0.7
-      //
-      // Expected:
-      //   status: optimal
-      //   x* = [0.3, 0.7], obj* = 1.88
+      // s.t. x0 + x1 = 1, 0 <= x0 <= 0.7, 0 <= x1 <= 0.7
+      // Expected: optimal, x* = [0.3, 0.7], obj* = 1.88.
       using((arena) {
         const numCol = 2;
         const numRow = 1;
         const numNz = 2;
         const qNumNz = 3;
-
-        final colCost = arena<ffi.Double>(numCol)
-          ..[0] = 1.0
-          ..[1] = 1.0;
-        final colLower = arena<ffi.Double>(numCol)
-          ..[0] = 0.0
-          ..[1] = 0.0;
-        final colUpper = arena<ffi.Double>(numCol)
-          ..[0] = 0.7
-          ..[1] = 0.7;
-
-        final rowLower = arena<ffi.Double>(numRow)..[0] = 1.0;
-        final rowUpper = arena<ffi.Double>(numRow)..[0] = 1.0;
-
-        final aStart = arena<HighsInt>(numCol)
-          ..[0] = 0
-          ..[1] = 1;
-        final aIndex = arena<HighsInt>(numNz)
-          ..[0] = 0
-          ..[1] = 0;
-        final aValue = arena<ffi.Double>(numNz)
-          ..[0] = 1.0
-          ..[1] = 1.0;
-
-        // Lower triangular CSC of Q = [4 1; 1 2].
-        final qStart = arena<HighsInt>(numCol)
-          ..[0] = 0
-          ..[1] = 2;
-        final qIndex = arena<HighsInt>(qNumNz)
-          ..[0] = 0
-          ..[1] = 1
-          ..[2] = 1;
-        final qValue = arena<ffi.Double>(qNumNz)
-          ..[0] = 4.0
-          ..[1] = 1.0
-          ..[2] = 2.0;
 
         final colValue = arena<ffi.Double>(numCol);
         final colDual = arena<ffi.Double>(numCol);
@@ -373,17 +243,17 @@ void main() {
           kHighsHessianFormatTriangular,
           kHighsObjSenseMinimize,
           0.0,
-          colCost,
-          colLower,
-          colUpper,
-          rowLower,
-          rowUpper,
-          aStart,
-          aIndex,
-          aValue,
-          qStart,
-          qIndex,
-          qValue,
+          copyDoubleList(arena, [1.0, 1.0]),
+          copyDoubleList(arena, [0.0, 0.0]),
+          copyDoubleList(arena, [0.7, 0.7]),
+          copyDoubleList(arena, [1.0]),
+          copyDoubleList(arena, [1.0]),
+          copyIntList(arena, [0, 1]),
+          copyIntList(arena, [0, 0]),
+          copyDoubleList(arena, [1.0, 1.0]),
+          copyIntList(arena, [0, 2]),
+          copyIntList(arena, [0, 1, 1]),
+          copyDoubleList(arena, [4.0, 1.0, 2.0]),
           colValue,
           colDual,
           rowValue,
