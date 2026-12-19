@@ -51,6 +51,8 @@ Future<void> runBuild(BuildInput input, BuildOutputBuilder output) async {
       'HIPO': 'OFF',
       'CMAKE_INSTALL_PREFIX': installDir.toFilePath(),
       'CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS': 'ON',
+      if (codeConfig.targetOS == OS.android || codeConfig.targetOS == OS.linux)
+        'CMAKE_SHARED_LINKER_FLAGS': '-Wl,--strip-all',
     },
     targets: ['install'],
     logger: logger,
