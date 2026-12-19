@@ -19,7 +19,7 @@ void _expectMatrix(
   Matrix mat, {
   required int rows,
   required int cols,
-  HighsMatrixFormat format = HighsMatrixFormat.colwise,
+  MatrixFormat format = MatrixFormat.colwise,
   required List<int> start,
   List<int> index = const [],
   List<double> value = const [],
@@ -240,7 +240,7 @@ void main() {
           mat,
           rows: 2,
           cols: 3,
-          format: HighsMatrixFormat.rowwise,
+          format: MatrixFormat.rowwise,
           start: [0, 2, 4],
           index: [0, 2, 1, 2],
           value: [1.0, 2.0, 3.0, 4.0],
@@ -290,10 +290,10 @@ void main() {
           start: [0, 0, 0, 0, 0],
         );
         _expectMatrix(
-          Matrix.zeros(2, 4, format: HighsMatrixFormat.rowwise),
+          Matrix.zeros(2, 4, format: MatrixFormat.rowwise),
           rows: 2,
           cols: 4,
-          format: HighsMatrixFormat.rowwise,
+          format: MatrixFormat.rowwise,
           start: [0, 0, 0],
         );
 
@@ -319,10 +319,10 @@ void main() {
           value: [1.0, 2.0, 3.0, 4.0],
         );
         _expectMatrix(
-          Matrix.fromDense(dense, format: HighsMatrixFormat.rowwise),
+          Matrix.fromDense(dense, format: MatrixFormat.rowwise),
           rows: 2,
           cols: 3,
-          format: HighsMatrixFormat.rowwise,
+          format: MatrixFormat.rowwise,
           start: [0, 2, 4],
           index: [0, 1, 1, 2],
           value: [1.0, 2.0, 3.0, 4.0],
@@ -390,10 +390,10 @@ void main() {
             (0, 1, 2.0),
             (1, 1, 3.0),
             (0, 0, 1.0),
-          ], format: HighsMatrixFormat.rowwise),
+          ], format: MatrixFormat.rowwise),
           rows: 2,
           cols: 3,
-          format: HighsMatrixFormat.rowwise,
+          format: MatrixFormat.rowwise,
           start: [0, 2, 4],
           index: [0, 1, 1, 2],
           value: [1.0, 2.0, 3.0, 4.0],

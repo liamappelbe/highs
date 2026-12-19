@@ -14,8 +14,8 @@
 
 import 'dart:typed_data';
 
-/// Primal and dual solution vectors from a HiGHS solve.
-class HighsSolution {
+/// Primal and dual solution vectors from a [Solver] solve.
+class Solution {
   /// Primal variable values.
   final Float64List colValue;
 
@@ -30,7 +30,7 @@ class HighsSolution {
   /// available (for example, after solving a MIP).
   final Float64List? rowDual;
 
-  HighsSolution({
+  Solution({
     required this.colValue,
     this.colDual,
     required this.rowValue,

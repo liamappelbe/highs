@@ -24,7 +24,7 @@
 int main() {
   std::cout << kDartHeader << R"(
 /// Typed read-only accessors for HiGHS solver info.
-extension type HighsInfo._(Highs _highs) {
+extension type Info._(Solver _solver) {
 )";
 
   HighsInfo info;
@@ -53,12 +53,12 @@ extension type HighsInfo._(Highs _highs) {
         rec->name == "dual_solution_status";
     if (is_solution_status) {
       std::cout << "\n/// " << rec->description << "\n"
-                << "HighsSolutionStatus get " << dart_name
-                << " => HighsSolutionStatus.fromValue(_highs." << getter
-                << "('" << rec->name << "'));\n";
+                << "SolutionStatus get " << dart_name
+                << " => SolutionStatus.fromValue(_solver." << getter << "('"
+                << rec->name << "'));\n";
     } else {
       std::cout << "\n/// " << rec->description << "\n"
-                << dart_type << " get " << dart_name << " => _highs." << getter
+                << dart_type << " get " << dart_name << " => _solver." << getter
                 << "('" << rec->name << "');\n";
     }
   }

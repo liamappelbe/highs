@@ -97,7 +97,7 @@ T _enumFromValue<T extends _NativeEnum>(
   throw ArgumentError.value(value, 'value', 'Unknown $name');
 }
 
-enum HighsModelStatus implements _NativeEnum {
+enum ModelStatus implements _NativeEnum {
   notSet(kHighsModelStatusNotset),
   loadError(kHighsModelStatusLoadError),
   modelError(kHighsModelStatusModelError),
@@ -122,22 +122,22 @@ enum HighsModelStatus implements _NativeEnum {
   @override
   final int value;
 
-  const HighsModelStatus(this.value);
+  const ModelStatus(this.value);
 
-  static HighsModelStatus fromValue(int value) =>
-      _enumFromValue(values, value, 'HighsModelStatus');
+  static ModelStatus fromValue(int value) =>
+      _enumFromValue(values, value, 'ModelStatus');
 }
 
-enum HighsObjSense {
+enum ObjectiveSense {
   minimize(kHighsObjSenseMinimize),
   maximize(kHighsObjSenseMaximize);
 
   final int value;
 
-  const HighsObjSense(this.value);
+  const ObjectiveSense(this.value);
 }
 
-enum HighsVarType {
+enum VariableType {
   continuous(kHighsVarTypeContinuous),
   integer(kHighsVarTypeInteger),
   semiContinuous(kHighsVarTypeSemiContinuous),
@@ -146,19 +146,19 @@ enum HighsVarType {
 
   final int value;
 
-  const HighsVarType(this.value);
+  const VariableType(this.value);
 }
 
-enum HighsMatrixFormat {
+enum MatrixFormat {
   colwise(kHighsMatrixFormatColwise),
   rowwise(kHighsMatrixFormatRowwise);
 
   final int value;
 
-  const HighsMatrixFormat(this.value);
+  const MatrixFormat(this.value);
 }
 
-enum HighsSolutionStatus implements _NativeEnum {
+enum SolutionStatus implements _NativeEnum {
   none(kHighsSolutionStatusNone),
   infeasible(kHighsSolutionStatusInfeasible),
   feasible(kHighsSolutionStatusFeasible);
@@ -166,10 +166,10 @@ enum HighsSolutionStatus implements _NativeEnum {
   @override
   final int value;
 
-  const HighsSolutionStatus(this.value);
+  const SolutionStatus(this.value);
 
-  static HighsSolutionStatus fromValue(int value) =>
-      _enumFromValue(values, value, 'HighsSolutionStatus');
+  static SolutionStatus fromValue(int value) =>
+      _enumFromValue(values, value, 'SolutionStatus');
 }
 
 /// Throws an [ArgumentError] if [actual] does not equal [expected].
@@ -240,7 +240,7 @@ ffi.Pointer<HighsInt> copyIntList(ffi.Allocator allocator, List<int> list) {
 /// storage format and dimensions.
 void checkAddMatrix(
   Matrix? a, {
-  required HighsMatrixFormat expectedFormat,
+  required MatrixFormat expectedFormat,
   required int expectedRows,
   required String expectedRowsLabel,
   required int expectedCols,
@@ -338,7 +338,7 @@ void withBatchBoundsAndMatrix({
   required List<double> lower,
   required List<double> upper,
   required Matrix? a,
-  required HighsMatrixFormat expectedFormat,
+  required MatrixFormat expectedFormat,
   required int expectedRows,
   required String expectedRowsLabel,
   required int expectedCols,

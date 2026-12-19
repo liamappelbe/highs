@@ -21,10 +21,10 @@ import 'util.dart';
 class Matrix {
   final int rows;
   final int cols;
-  final HighsMatrixFormat format;
+  final MatrixFormat format;
 
-  /// Start offset of each column (for [HighsMatrixFormat.colwise]) or row
-  /// (for [HighsMatrixFormat.rowwise]) in [index] and [value], with a trailing
+  /// Start offset of each column (for [MatrixFormat.colwise]) or row
+  /// (for [MatrixFormat.rowwise]) in [index] and [value], with a trailing
   /// sentinel equal to [nnz].
   final Int32List start;
 
@@ -57,13 +57,13 @@ class Matrix {
     checkInt32(cols, 'cols');
   }
 
-  static int _majorDim(int rows, int cols, HighsMatrixFormat format) =>
-      format == HighsMatrixFormat.colwise ? cols : rows;
+  static int _majorDim(int rows, int cols, MatrixFormat format) =>
+      format == MatrixFormat.colwise ? cols : rows;
 
   static Matrix _fromCompressed({
     required int rows,
     required int cols,
-    required HighsMatrixFormat format,
+    required MatrixFormat format,
     required List<int> pointers,
     required String pointersName,
     required List<int> indices,
@@ -71,7 +71,7 @@ class Matrix {
     required List<double> values,
   }) {
     _checkDimensions(rows, cols);
-    final isColwise = format == HighsMatrixFormat.colwise;
+    final isColwise = format == MatrixFormat.colwise;
     final majorDim = isColwise ? cols : rows;
     final minorDim = isColwise ? rows : cols;
 
@@ -151,7 +151,7 @@ class Matrix {
   }) => _fromCompressed(
     rows: rows,
     cols: cols,
-    format: HighsMatrixFormat.colwise,
+    format: MatrixFormat.colwise,
     pointers: colPointers,
     pointersName: 'colPointers',
     indices: rowIndices,
@@ -169,7 +169,7 @@ class Matrix {
   }) => _fromCompressed(
     rows: rows,
     cols: cols,
-    format: HighsMatrixFormat.rowwise,
+    format: MatrixFormat.rowwise,
     pointers: rowPointers,
     pointersName: 'rowPointers',
     indices: colIndices,
@@ -181,7 +181,7 @@ class Matrix {
   factory Matrix.zeros(
     int rows,
     int cols, {
-    HighsMatrixFormat format = HighsMatrixFormat.colwise,
+    MatrixFormat format = MatrixFormat.colwise,
   }) {
     _checkDimensions(rows, cols);
     final majorDim = _majorDim(rows, cols, format);
@@ -198,7 +198,7 @@ class Matrix {
   /// Creates a [Matrix] from a dense 2D list `matrix[row][col]`.
   factory Matrix.fromDense(
     List<List<double>> matrix, {
-    HighsMatrixFormat format = HighsMatrixFormat.colwise,
+    MatrixFormat format = MatrixFormat.colwise,
   }) {
     final rows = matrix.length;
     final cols = rows == 0 ? 0 : matrix[0].length;
@@ -211,7 +211,7 @@ class Matrix {
       }
     }
 
-    final isColwise = format == HighsMatrixFormat.colwise;
+    final isColwise = format == MatrixFormat.colwise;
     final majorDim = _majorDim(rows, cols, format);
     final minorDim = isColwise ? rows : cols;
     final start = Int32List(majorDim + 1);
@@ -255,11 +255,11 @@ class Matrix {
     int rows,
     int cols,
     Iterable<(int row, int col, double value)> triplets, {
-    HighsMatrixFormat format = HighsMatrixFormat.colwise,
+    MatrixFormat format = MatrixFormat.colwise,
   }) {
     _checkDimensions(rows, cols);
 
-    final isColwise = format == HighsMatrixFormat.colwise;
+    final isColwise = format == MatrixFormat.colwise;
     final majorDim = _majorDim(rows, cols, format);
 
     final entries = <({int major, int minor, double value})>[];

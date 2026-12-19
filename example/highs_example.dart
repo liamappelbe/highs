@@ -15,7 +15,7 @@
 import 'package:highs/highs.dart';
 
 void main() {
-  print('HiGHS version: ${Highs.version}');
+  print('HiGHS version: ${Solver.version}');
   print('');
 
   _solveLp();
@@ -35,11 +35,11 @@ void _solveLp() {
   //
   // Optimal solution:
   //   x* = [0.5, 2.25], obj* = 5.75
-  final highs = Highs();
+  final solver = Solver();
   try {
-    highs.options.outputFlag = false;
+    solver.options.outputFlag = false;
 
-    highs.passLp(
+    solver.passLp(
       colCost: [1.0, 1.0],
       colLower: [0.0, 1.0],
       colUpper: [4.0, double.infinity],
@@ -50,16 +50,16 @@ void _solveLp() {
         [1.0, 2.0],
         [3.0, 2.0],
       ]),
-      sense: HighsObjSense.minimize,
+      sense: ObjectiveSense.minimize,
       offset: 3.0,
     );
 
-    final status = highs.run();
-    final solution = highs.solution;
+    final status = solver.run();
+    final solution = solver.solution;
 
     print('LP status: $status');
-    print('Objective value: ${highs.objectiveValue.toStringAsFixed(4)}');
-    print('Simplex iterations: ${highs.info.simplexIterationCount}');
+    print('Objective value: ${solver.objectiveValue.toStringAsFixed(4)}');
+    print('Simplex iterations: ${solver.info.simplexIterationCount}');
     print('Primal solution:');
     for (var i = 0; i < solution.colValue.length; i++) {
       print('  x[$i] = ${solution.colValue[i].toStringAsFixed(4)}');
@@ -70,7 +70,7 @@ void _solveLp() {
       print('  y[$i] = ${rowDual[i].toStringAsFixed(4)}');
     }
   } finally {
-    highs.dispose();
+    solver.dispose();
   }
 }
 
@@ -85,11 +85,11 @@ void _solveMip() {
   //
   // Optimal solution:
   //   x* = [3, 2], obj* = 23
-  final highs = Highs();
+  final solver = Solver();
   try {
-    highs.options.outputFlag = false;
+    solver.options.outputFlag = false;
 
-    highs.passMip(
+    solver.passMip(
       colCost: [5.0, 4.0],
       colLower: [0.0, 0.0],
       colUpper: [double.infinity, double.infinity],
@@ -101,22 +101,22 @@ void _solveMip() {
         (1, 0, 10.0),
         (1, 1, 6.0),
       ]),
-      integrality: [HighsVarType.integer, HighsVarType.integer],
-      sense: HighsObjSense.maximize,
+      integrality: [VariableType.integer, VariableType.integer],
+      sense: ObjectiveSense.maximize,
     );
 
-    final status = highs.run();
-    final solution = highs.solution;
+    final status = solver.run();
+    final solution = solver.solution;
 
     print('MIP status: $status');
-    print('Objective value: ${highs.objectiveValue.toStringAsFixed(4)}');
-    print('MIP node count: ${highs.info.mipNodeCount}');
-    print('MIP gap: ${highs.info.mipGap.toStringAsFixed(4)}');
+    print('Objective value: ${solver.objectiveValue.toStringAsFixed(4)}');
+    print('MIP node count: ${solver.info.mipNodeCount}');
+    print('MIP gap: ${solver.info.mipGap.toStringAsFixed(4)}');
     print('Primal solution:');
     for (var i = 0; i < solution.colValue.length; i++) {
       print('  x[$i] = ${solution.colValue[i].toStringAsFixed(4)}');
     }
   } finally {
-    highs.dispose();
+    solver.dispose();
   }
 }

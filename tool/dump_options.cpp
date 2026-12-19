@@ -76,14 +76,14 @@ void emitOption(const OptionRecord* rec) {
 
   const std::string dart_name = toCamelCase(rec->name);
   if (!rec->advanced && (dart_name == "advanced" || dart_name == "reset")) {
-    std::cerr << "Option name collision on HighsOptions: " << dart_name << "\n";
+    std::cerr << "Option name collision on Options: " << dart_name << "\n";
     std::exit(1);
   }
   std::cout << "\n/// " << rec->description << "\n///\n"
             << "/// " << metadata << "\n"
-            << dart_type << " get " << dart_name << " => _highs." << getter
+            << dart_type << " get " << dart_name << " => _solver." << getter
             << "('" << rec->name << "');\n"
-            << "set " << dart_name << "(" << dart_type << " value) => _highs."
+            << "set " << dart_name << "(" << dart_type << " value) => _solver."
             << setter << "('" << rec->name << "', value);\n";
 }
 
@@ -95,12 +95,12 @@ int main() {
 ///
 /// String option values must not contain embedded NUL characters and their
 /// UTF-8 encoding must be at most 511 bytes (`kHighsMaximumStringLength - 1`).
-extension type HighsOptions._(Highs _highs) {
+extension type Options._(Solver _solver) {
   /// Typed accessors for advanced HiGHS solver options.
-  HighsAdvancedOptions get advanced => HighsAdvancedOptions._(_highs);
+  AdvancedOptions get advanced => AdvancedOptions._(_solver);
 
   /// Resets all options (including [advanced] options) to their default values.
-  void reset() => _highs._resetOptions();
+  void reset() => _solver._resetOptions();
 )";
 
   HighsOptions options;
@@ -114,7 +114,7 @@ extension type HighsOptions._(Highs _highs) {
 ///
 /// String option values must not contain embedded NUL characters and their
 /// UTF-8 encoding must be at most 511 bytes (`kHighsMaximumStringLength - 1`).
-extension type HighsAdvancedOptions._(Highs _highs) {
+extension type AdvancedOptions._(Solver _solver) {
 )";
 
   for (const OptionRecord* rec : options.records) {

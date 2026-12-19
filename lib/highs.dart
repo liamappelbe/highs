@@ -15,15 +15,15 @@
 /// Dart bindings and high-level API for [HiGHS](https://highs.dev/).
 library;
 
-export 'src/highs.dart';
 export 'src/highs_bindings.g.dart';
 export 'src/matrix.dart';
 export 'src/solution.dart';
+export 'src/solver.dart';
 export 'src/util.dart'
     show
         HighsException,
-        HighsMatrixFormat,
-        HighsModelStatus,
-        HighsObjSense,
-        HighsSolutionStatus,
-        HighsVarType;
+        MatrixFormat,
+        ModelStatus,
+        ObjectiveSense,
+        SolutionStatus,
+        VariableType;

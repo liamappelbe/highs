@@ -122,21 +122,21 @@ void main() {
   });
 
   group('Enums', () {
-    test('HighsModelStatus round-trips and rejects invalid values', () {
-      expect(HighsModelStatus.values, hasLength(20));
-      expect(HighsModelStatus.notSet.value, equals(kHighsModelStatusNotset));
+    test('ModelStatus round-trips and rejects invalid values', () {
+      expect(ModelStatus.values, hasLength(20));
+      expect(ModelStatus.notSet.value, equals(kHighsModelStatusNotset));
       _expectEnumRoundTrip(
-        HighsModelStatus.values,
+        ModelStatus.values,
         (e) => e.value,
-        HighsModelStatus.fromValue,
+        ModelStatus.fromValue,
       );
     });
 
-    test('HighsSolutionStatus round-trips and rejects invalid values', () {
+    test('SolutionStatus round-trips and rejects invalid values', () {
       _expectEnumRoundTrip(
-        HighsSolutionStatus.values,
+        SolutionStatus.values,
         (e) => e.value,
-        HighsSolutionStatus.fromValue,
+        SolutionStatus.fromValue,
       );
     });
   });
@@ -262,7 +262,7 @@ void main() {
       expect(
         () => checkAddMatrix(
           null,
-          expectedFormat: HighsMatrixFormat.colwise,
+          expectedFormat: MatrixFormat.colwise,
           expectedRows: 2,
           expectedRowsLabel: 'numRow',
           expectedCols: 3,
@@ -270,11 +270,11 @@ void main() {
         ),
         returnsNormally,
       );
-      final m = Matrix.zeros(2, 3, format: HighsMatrixFormat.colwise);
+      final m = Matrix.zeros(2, 3, format: MatrixFormat.colwise);
       expect(
         () => checkAddMatrix(
           m,
-          expectedFormat: HighsMatrixFormat.colwise,
+          expectedFormat: MatrixFormat.colwise,
           expectedRows: 2,
           expectedRowsLabel: 'numRow',
           expectedCols: 3,
@@ -285,11 +285,11 @@ void main() {
     });
 
     test('rejects mismatched format, rows, or cols', () {
-      final rowwise = Matrix.zeros(2, 3, format: HighsMatrixFormat.rowwise);
+      final rowwise = Matrix.zeros(2, 3, format: MatrixFormat.rowwise);
       expect(
         () => checkAddMatrix(
           rowwise,
-          expectedFormat: HighsMatrixFormat.colwise,
+          expectedFormat: MatrixFormat.colwise,
           expectedRows: 2,
           expectedRowsLabel: 'numRow',
           expectedCols: 3,
@@ -298,11 +298,11 @@ void main() {
         throwsA(isA<ArgumentError>().having((e) => e.name, 'name', 'a.format')),
       );
 
-      final wrongRows = Matrix.zeros(1, 3, format: HighsMatrixFormat.colwise);
+      final wrongRows = Matrix.zeros(1, 3, format: MatrixFormat.colwise);
       expect(
         () => checkAddMatrix(
           wrongRows,
-          expectedFormat: HighsMatrixFormat.colwise,
+          expectedFormat: MatrixFormat.colwise,
           expectedRows: 2,
           expectedRowsLabel: 'numRow',
           expectedCols: 3,
@@ -311,11 +311,11 @@ void main() {
         throwsA(isA<ArgumentError>().having((e) => e.name, 'name', 'a.rows')),
       );
 
-      final wrongCols = Matrix.zeros(2, 4, format: HighsMatrixFormat.colwise);
+      final wrongCols = Matrix.zeros(2, 4, format: MatrixFormat.colwise);
       expect(
         () => checkAddMatrix(
           wrongCols,
-          expectedFormat: HighsMatrixFormat.colwise,
+          expectedFormat: MatrixFormat.colwise,
           expectedRows: 2,
           expectedRowsLabel: 'numRow',
           expectedCols: 3,
@@ -412,7 +412,7 @@ void main() {
     test('validates and copies bounds and optional matrix', () {
       final m = Matrix.fromDense([
         [2.0, 0.0],
-      ], format: HighsMatrixFormat.rowwise);
+      ], format: MatrixFormat.rowwise);
       var called = false;
       withBatchBoundsAndMatrix(
         count: 1,
@@ -420,7 +420,7 @@ void main() {
         lower: [-double.infinity],
         upper: [5.0],
         a: m,
-        expectedFormat: HighsMatrixFormat.rowwise,
+        expectedFormat: MatrixFormat.rowwise,
         expectedRows: 1,
         expectedRowsLabel: 'lower.length',
         expectedCols: 2,
@@ -447,7 +447,7 @@ void main() {
           lower: [double.nan],
           upper: [1.0],
           a: null,
-          expectedFormat: HighsMatrixFormat.rowwise,
+          expectedFormat: MatrixFormat.rowwise,
           expectedRows: 1,
           expectedRowsLabel: 'lower.length',
           expectedCols: 2,
@@ -463,7 +463,7 @@ void main() {
           lower: [0.0],
           upper: [1.0, 2.0],
           a: null,
-          expectedFormat: HighsMatrixFormat.rowwise,
+          expectedFormat: MatrixFormat.rowwise,
           expectedRows: 2,
           expectedRowsLabel: 'lower.length',
           expectedCols: 2,
