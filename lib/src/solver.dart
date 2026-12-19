@@ -17,6 +17,7 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
+import 'basis.dart';
 import 'highs_bindings.g.dart';
 import 'matrix.dart';
 import 'solution.dart';
@@ -269,9 +270,7 @@ class Solver implements ffi.Finalizable {
           'Highs_passLp',
         );
       } else {
-        final integralityPtr = copyIntList(arena, [
-          for (final v in integrality) v.value,
-        ]);
+        final integralityPtr = copyEnumList(arena, integrality);
         checkStatus(
           Highs_passMip(
             p,
@@ -623,9 +622,7 @@ class Solver implements ffi.Finalizable {
     final p = pointer;
     checkLength(integrality.length, cols.length, 'integrality');
     withIndexSet(cols, Highs_getNumCol(p), 'cols', (arena, count, setPtr) {
-      final integralityPtr = copyIntList(arena, [
-        for (final v in integrality) v.value,
-      ]);
+      final integralityPtr = copyEnumList(arena, integrality);
       checkStatus(
         Highs_changeColsIntegralityBySet(p, count, setPtr, integralityPtr),
         'Highs_changeColsIntegralityBySet',
@@ -842,6 +839,124 @@ class Solver implements ffi.Finalizable {
         colDual: hasDual ? copy(colDualPtr, nCol) : null,
         rowValue: copy(rowValuePtr, nRow),
         rowDual: hasDual ? copy(rowDualPtr, nRow) : null,
+      );
+    });
+  }
+
+  /// Returns a snapshot copy of the current LP [Basis].
+  ///
+  /// Throws a [HighsException] when no valid basis exists (for example, before
+  /// [run] has been called, after solving a MIP, or after [setLogicalBasis]).
+  /// After [setBasis], this getter becomes readable immediately (reflecting any
+  /// repairs HiGHS applied to an alien basis), while `info.basisValidity` is
+  /// updated on the next [run].
+  Basis get basis {
+    final p = pointer;
+    final nCol = Highs_getNumCol(p);
+    final nRow = Highs_getNumRow(p);
+    return using((arena) {
+      final colPtr = nCol > 0 ? arena<HighsInt>(nCol) : ffi.nullptr;
+      final rowPtr = nRow > 0 ? arena<HighsInt>(nRow) : ffi.nullptr;
+      checkStatus(Highs_getBasis(p, colPtr, rowPtr), 'Highs_getBasis');
+      return Basis(
+        colStatus: [
+          for (var i = 0; i < nCol; i++) BasisStatus.fromValue(colPtr[i]),
+        ],
+        rowStatus: [
+          for (var i = 0; i < nRow; i++) BasisStatus.fromValue(rowPtr[i]),
+        ],
+      );
+    });
+  }
+
+  /// Sets a warm-start LP [basis] for the incumbent model.
+  ///
+  /// `basis.colStatus` must have length [numCol] and `basis.rowStatus` must
+  /// have length [numRow]. HiGHS may repair an alien user-supplied basis so it
+  /// is structurally valid. After this call, [Solver.basis] becomes readable
+  /// immediately, while `info.basisValidity` is updated on the next [run].
+  void setBasis(Basis basis) {
+    final p = pointer;
+    final colStatus = basis.colStatus;
+    final rowStatus = basis.rowStatus;
+    checkLength(colStatus.length, Highs_getNumCol(p), 'basis.colStatus');
+    checkLength(rowStatus.length, Highs_getNumRow(p), 'basis.rowStatus');
+    using((arena) {
+      final colPtr = copyEnumList(arena, colStatus);
+      final rowPtr = copyEnumList(arena, rowStatus);
+      checkStatus(Highs_setBasis(p, colPtr, rowPtr), 'Highs_setBasis');
+    });
+  }
+
+  /// Invalidates any stored basis so the next [run] starts from a logical
+  /// basis (allowing presolve to run).
+  void setLogicalBasis() {
+    checkStatus(Highs_setLogicalBasis(pointer), 'Highs_setLogicalBasis');
+  }
+
+  /// Sets a primal and/or dual warm-start solution for the incumbent model.
+  ///
+  /// At least one of [colValue] (length [numCol]) or [rowDual] (length
+  /// [numRow]) must be non-null, and all values must be finite. HiGHS
+  /// recomputes `rowValue` and `colDual` automatically from [colValue] and
+  /// [rowDual].
+  ///
+  /// Clears any cached basis and solution until the next [run]. Infeasible
+  /// warm-start solutions are accepted without throwing (`kHighsStatusWarning`).
+  /// Passing a vector whose corresponding model dimension is `0` throws a
+  /// [HighsException].
+  void setSolution({List<double>? colValue, List<double>? rowDual}) {
+    final p = pointer;
+    if (colValue == null && rowDual == null) {
+      throw ArgumentError(
+        'At least one of colValue or rowDual must be non-null.',
+      );
+    }
+    if (colValue != null) {
+      checkLength(colValue.length, Highs_getNumCol(p), 'colValue');
+      checkFiniteList(colValue, 'colValue');
+    }
+    if (rowDual != null) {
+      checkLength(rowDual.length, Highs_getNumRow(p), 'rowDual');
+      checkFiniteList(rowDual, 'rowDual');
+    }
+    using((arena) {
+      final colPtr = colValue != null
+          ? copyDoubleList(arena, colValue)
+          : ffi.nullptr;
+      final rowDualPtr = rowDual != null
+          ? copyDoubleList(arena, rowDual)
+          : ffi.nullptr;
+      checkStatus(
+        Highs_setSolution(p, colPtr, ffi.nullptr, ffi.nullptr, rowDualPtr),
+        'Highs_setSolution',
+      );
+    });
+  }
+
+  /// Sets a partial primal warm-start solution for the columns in [cols].
+  ///
+  /// [cols] must contain distinct 0-based column indices in `[0, numCol)` and
+  /// may be given in any order. [values] must have the same length with finite
+  /// entries. Passing empty lists is a no-op; non-empty calls clear any cached
+  /// basis and solution until the next [run]. Infeasible partial starts are
+  /// accepted without throwing.
+  void setSparseSolution({
+    required List<int> cols,
+    required List<double> values,
+  }) {
+    final p = pointer;
+    checkLength(values.length, cols.length, 'values');
+    checkFiniteList(values, 'values');
+    withIndexSet(cols, Highs_getNumCol(p), 'cols', (arena, count, colsPtr) {
+      checkStatus(
+        Highs_setSparseSolution(
+          p,
+          count,
+          colsPtr,
+          copyDoubleList(arena, values),
+        ),
+        'Highs_setSparseSolution',
       );
     });
   }

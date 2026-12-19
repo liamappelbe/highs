@@ -44,8 +44,9 @@ extension type Info._(Solver _solver) {
   SolutionStatus get dualSolutionStatus =>
       SolutionStatus.fromValue(_solver._getIntInfo('dual_solution_status'));
 
-  /// Model basis validity: 0 => Invalid; 1 => Valid
-  int get basisValidity => _solver._getIntInfo('basis_validity');
+  /// Whether the solver has a valid basis from the last [Solver.run] call.
+  bool get basisValidity =>
+      _solver._getIntInfo('basis_validity') == kHighsBasisValidityValid;
 
   /// IPM centring status: 0 => None; 1 => Failed; 2 => Success
   int get centringStatus => _solver._getIntInfo('centring_status');

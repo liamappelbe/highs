@@ -60,6 +60,7 @@ void main() {
         expect(highs.modelStatus, equals(ModelStatus.notSet));
         expect(highs.info.primalSolutionStatus, equals(SolutionStatus.none));
         expect(highs.info.dualSolutionStatus, equals(SolutionStatus.none));
+        expect(highs.info.basisValidity, isFalse);
 
         highs.clear();
         highs.clearModel();
@@ -204,6 +205,18 @@ void main() {
       expect(() => highs.modelStatus, throwsStateError);
       expect(() => highs.objectiveValue, throwsStateError);
       expect(() => highs.solution, throwsStateError);
+      expect(() => highs.basis, throwsStateError);
+      expect(
+        () => highs.setBasis(Basis(colStatus: const [], rowStatus: const [])),
+        throwsStateError,
+      );
+      expect(() => highs.setLogicalBasis(), throwsStateError);
+      expect(() => highs.setSolution(colValue: const []), throwsStateError);
+      expect(
+        () => highs.setSparseSolution(cols: const [], values: const []),
+        throwsStateError,
+      );
+      expect(() => highs.info.basisValidity, throwsStateError);
       expect(() => highs.info.simplexIterationCount, throwsStateError);
       expect(() => highs.info.mipGap, throwsStateError);
       expect(() => highs.info.mipNodeCount, throwsStateError);
@@ -1704,6 +1717,377 @@ void main() {
             throwsArgumentError,
           );
         }
+      });
+    });
+
+    group('warm starting (basis and solution)', () {
+      Solver createSampleLp() {
+        // min x0 + 2*x1 + 3*x2
+        // s.t. x0 + x1 >= 3
+        //      x1 + x2 >= 4
+        //      x0 + x2 >= 5
+        //      x0, x1, x2 >= 0
+        // Optimal: x = [2, 1, 3], obj = 2 + 2 + 9 = 13.
+        final s = _createSolver(silent: true);
+        s.passLp(
+          colCost: [1.0, 2.0, 3.0],
+          colLower: [0.0, 0.0, 0.0],
+          colUpper: [double.infinity, double.infinity, double.infinity],
+          rowLower: [3.0, 4.0, 5.0],
+          rowUpper: [double.infinity, double.infinity, double.infinity],
+          a: Matrix.fromDense([
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 1.0],
+            [1.0, 0.0, 1.0],
+          ]),
+        );
+        return s;
+      }
+
+      Solver createSampleMip() {
+        // max 5*x0 + 4*x1 + 3*x2 + 2*x3
+        // s.t. 4*x0 + 3*x1 + 2*x2 + 2*x3 <= 6
+        //      x_i in {0, 1}
+        // Optimal: x = [1, 0, 1, 0], obj = 8.
+        final s = _createSolver(silent: true);
+        s.passMip(
+          colCost: [5.0, 4.0, 3.0, 2.0],
+          colLower: [0.0, 0.0, 0.0, 0.0],
+          colUpper: [1.0, 1.0, 1.0, 1.0],
+          rowLower: [-double.infinity],
+          rowUpper: [6.0],
+          a: Matrix.fromDense([
+            [4.0, 3.0, 2.0, 2.0],
+          ]),
+          integrality: List.filled(4, VariableType.integer),
+          sense: ObjectiveSense.maximize,
+        );
+        return s;
+      }
+
+      void expectZeroIterWarmStart(Solver s, Basis optimalBasis) {
+        s.setBasis(optimalBasis);
+        expect(s.info.basisValidity, isFalse);
+        expect(s.basis.colStatus, equals(optimalBasis.colStatus));
+        expect(s.basis.rowStatus, equals(optimalBasis.rowStatus));
+        _expectOptimal(s, 13.0, [2.0, 1.0, 3.0]);
+        expect(s.info.basisValidity, isTrue);
+        expect(s.info.simplexIterationCount, equals(0));
+      }
+
+      test(
+        'basis lifecycle, info.basisValidity, and setLogicalBasis for LP/MIP',
+        () {
+          final lp = createSampleLp();
+          expect(lp.info.basisValidity, isFalse);
+          expect(() => lp.basis, throwsA(isA<HighsException>()));
+
+          _expectOptimal(lp, 13.0, [2.0, 1.0, 3.0]);
+          expect(lp.info.basisValidity, isTrue);
+
+          final saved = lp.basis;
+          expect(saved.colStatus, hasLength(3));
+          expect(saved.rowStatus, hasLength(3));
+          expect(saved.colStatus, everyElement(equals(BasisStatus.basic)));
+
+          // setLogicalBasis invalidates basis and allows clean re-solve.
+          lp.setLogicalBasis();
+          expect(lp.info.basisValidity, isFalse);
+          expect(() => lp.basis, throwsA(isA<HighsException>()));
+          _expectOptimal(lp, 13.0, [2.0, 1.0, 3.0]);
+          expect(lp.info.basisValidity, isTrue);
+
+          // Safe on empty model.
+          final empty = _createSolver(silent: true);
+          expect(() => empty.setLogicalBasis(), returnsNormally);
+
+          // Safe on MIP model; MIP has no valid LP basis after solve.
+          final mip = createSampleMip();
+          expect(mip.info.basisValidity, isFalse);
+          expect(() => mip.setLogicalBasis(), returnsNormally);
+          _expectOptimal(mip, 8.0, [1.0, 0.0, 1.0, 0.0]);
+          expect(mip.info.basisValidity, isFalse);
+          expect(() => mip.basis, throwsA(isA<HighsException>()));
+        },
+      );
+
+      test('setBasis restores basis for 0-iteration LP warm start', () {
+        final s1 = createSampleLp();
+        _expectOptimal(s1, 13.0, [2.0, 1.0, 3.0]);
+        final optimalBasis = s1.basis;
+
+        // Restore after clearSolver() on same instance.
+        s1.clearSolver();
+        expect(s1.info.basisValidity, isFalse);
+        expectZeroIterWarmStart(s1, optimalBasis);
+
+        // Restore on a fresh Solver with the same LP.
+        final s2 = createSampleLp();
+        expectZeroIterWarmStart(s2, optimalBasis);
+      });
+
+      test('setBasis handles alien bases and 0-col, 0-row, and 0x0 models', () {
+        // Alien basis (all nonbasic) is repaired by HiGHS to a valid basis
+        // with exactly numRow basic variables.
+        final lp = createSampleLp();
+        lp.setBasis(
+          Basis(
+            colStatus: List.filled(3, BasisStatus.nonbasic),
+            rowStatus: List.filled(3, BasisStatus.nonbasic),
+          ),
+        );
+        final repaired = lp.basis;
+        expect(
+          [
+            ...repaired.colStatus,
+            ...repaired.rowStatus,
+          ].where((s) => s == BasisStatus.basic).length,
+          equals(3),
+        );
+        _expectOptimal(lp, 13.0, [2.0, 1.0, 3.0]);
+
+        // 0-col, N-row model (valid and alien basis).
+        final zeroCols = _createSolver(silent: true);
+        zeroCols.addRows(lower: [-1.0, -2.0], upper: [1.0, 2.0]);
+        zeroCols.setBasis(
+          Basis(
+            colStatus: const [],
+            rowStatus: [BasisStatus.basic, BasisStatus.basic],
+          ),
+        );
+        expect(zeroCols.basis.colStatus, isEmpty);
+        expect(
+          zeroCols.basis.rowStatus,
+          equals([BasisStatus.basic, BasisStatus.basic]),
+        );
+        zeroCols.setBasis(
+          Basis(
+            colStatus: const [],
+            rowStatus: [BasisStatus.nonbasic, BasisStatus.nonbasic],
+          ),
+        );
+        expect(
+          zeroCols.basis.rowStatus,
+          equals([BasisStatus.basic, BasisStatus.basic]),
+        );
+
+        // 0-row, N-col model (valid and alien basis repair).
+        final zeroRows = _createSolver(silent: true);
+        zeroRows.addCols(
+          cost: [2.0, -3.0],
+          lower: [1.0, 0.0],
+          upper: [5.0, 4.0],
+        );
+        zeroRows.setBasis(
+          Basis(
+            colStatus: [BasisStatus.basic, BasisStatus.basic],
+            rowStatus: const [],
+          ),
+        );
+        expect(
+          zeroRows.basis.colStatus,
+          equals([BasisStatus.nonbasic, BasisStatus.nonbasic]),
+        );
+        zeroRows.setBasis(
+          Basis(
+            colStatus: [BasisStatus.lower, BasisStatus.upper],
+            rowStatus: const [],
+          ),
+        );
+        expect(
+          zeroRows.basis.colStatus,
+          equals([BasisStatus.lower, BasisStatus.upper]),
+        );
+        expect(zeroRows.basis.rowStatus, isEmpty);
+        _expectOptimal(zeroRows, -10.0, [1.0, 4.0]);
+
+        // Empty 0x0 model.
+        final empty = _createSolver(silent: true);
+        empty.setBasis(Basis(colStatus: const [], rowStatus: const []));
+        final emptyBasis = empty.basis;
+        expect(emptyBasis.colStatus, isEmpty);
+        expect(emptyBasis.rowStatus, isEmpty);
+      });
+
+      test('setBasis validates status list lengths', () {
+        final lp = createSampleLp();
+        expect(
+          () => lp.setBasis(
+            Basis(
+              colStatus: [BasisStatus.basic],
+              rowStatus: List.filled(3, BasisStatus.basic),
+            ),
+          ),
+          throwsArgumentError,
+        );
+        expect(
+          () => lp.setBasis(
+            Basis(
+              colStatus: List.filled(3, BasisStatus.basic),
+              rowStatus: [BasisStatus.basic],
+            ),
+          ),
+          throwsArgumentError,
+        );
+      });
+
+      test('setSolution supports primal, dual, combined, infeasible, and '
+          'degenerate models', () {
+        // Solve LP once to get reference primal and dual solutions.
+        final ref = createSampleLp();
+        _expectOptimal(ref, 13.0, [2.0, 1.0, 3.0]);
+        final refSol = ref.solution;
+
+        // LP with colValue only, rowDual only, and both.
+        for (final (colVal, rowDual) in [
+          (refSol.colValue, null),
+          (null, refSol.rowDual),
+          (refSol.colValue, refSol.rowDual),
+        ]) {
+          final lp = createSampleLp();
+          lp.setSolution(colValue: colVal, rowDual: rowDual);
+          _expectOptimal(lp, 13.0, [2.0, 1.0, 3.0]);
+        }
+
+        // MIP with feasible and infeasible primal starts (warning, no throw).
+        for (final start in [
+          [1.0, 0.0, 1.0, 0.0],
+          [1.0, 1.0, 1.0, 1.0],
+        ]) {
+          final mip = createSampleMip();
+          expect(() => mip.setSolution(colValue: start), returnsNormally);
+          _expectOptimal(mip, 8.0, [1.0, 0.0, 1.0, 0.0]);
+        }
+
+        // 0-col, N-row model: rowDual succeeds, colValue: [] throws.
+        final zeroCols = _createSolver(silent: true);
+        zeroCols.addRows(lower: [-1.0, -2.0], upper: [1.0, 2.0]);
+        expect(
+          () => zeroCols.setSolution(rowDual: [0.0, 0.0]),
+          returnsNormally,
+        );
+        expect(
+          () => zeroCols.setSolution(colValue: const []),
+          throwsA(isA<HighsException>()),
+        );
+
+        // 0-row, N-col model: colValue succeeds, rowDual: [] throws.
+        final zeroRows = _createSolver(silent: true);
+        zeroRows.addCols(
+          cost: [2.0, -3.0],
+          lower: [1.0, 0.0],
+          upper: [5.0, 4.0],
+        );
+        expect(
+          () => zeroRows.setSolution(colValue: [1.0, 4.0]),
+          returnsNormally,
+        );
+        _expectOptimal(zeroRows, -10.0, [1.0, 4.0]);
+        expect(
+          () => zeroRows.setSolution(rowDual: const []),
+          throwsA(isA<HighsException>()),
+        );
+
+        // Empty 0x0 model: both empty vectors throw HighsException.
+        final empty = _createSolver(silent: true);
+        expect(
+          () => empty.setSolution(colValue: const []),
+          throwsA(isA<HighsException>()),
+        );
+        expect(
+          () => empty.setSolution(rowDual: const []),
+          throwsA(isA<HighsException>()),
+        );
+      });
+
+      test('setSolution validates null arguments, lengths, and finiteness', () {
+        final lp = createSampleLp();
+
+        // Both null.
+        expect(() => lp.setSolution(), throwsArgumentError);
+
+        // Length mismatches.
+        expect(() => lp.setSolution(colValue: [1.0, 2.0]), throwsArgumentError);
+        expect(() => lp.setSolution(rowDual: [1.0]), throwsArgumentError);
+
+        // Non-finite entries (exhaustiveness covered by util_test.dart).
+        expect(
+          () => lp.setSolution(colValue: [1.0, double.nan, 0.0]),
+          throwsArgumentError,
+        );
+        expect(
+          () => lp.setSolution(rowDual: [0.0, double.infinity, 0.0]),
+          throwsArgumentError,
+        );
+      });
+
+      test(
+        'setSparseSolution supports partial MIP starts, empty, and infeasible',
+        () {
+          // Partial MIP start with unsorted indices.
+          final mip = createSampleMip();
+          mip.setSparseSolution(cols: [2, 0], values: [1.0, 1.0]);
+          _expectOptimal(mip, 8.0, [1.0, 0.0, 1.0, 0.0]);
+
+          // Empty cols and values is a no-op on populated and empty models.
+          expect(
+            () => mip.setSparseSolution(cols: const [], values: const []),
+            returnsNormally,
+          );
+          final empty = _createSolver(silent: true);
+          expect(
+            () => empty.setSparseSolution(cols: const [], values: const []),
+            returnsNormally,
+          );
+
+          // Infeasible partial start returns kHighsStatusWarning (no throw).
+          final mipInfeas = createSampleMip();
+          expect(
+            () => mipInfeas.setSparseSolution(
+              cols: [0, 1, 2],
+              values: [1.0, 1.0, 1.0],
+            ),
+            returnsNormally,
+          );
+          _expectOptimal(mipInfeas, 8.0, [1.0, 0.0, 1.0, 0.0]);
+        },
+      );
+
+      test('setSparseSolution validates lengths, bounds, duplicates, and '
+          'finiteness', () {
+        final mip = createSampleMip();
+
+        // Length mismatches (including empty cols with non-empty values).
+        expect(
+          () => mip.setSparseSolution(cols: [0, 1], values: [1.0]),
+          throwsArgumentError,
+        );
+        expect(
+          () => mip.setSparseSolution(cols: const [], values: [1.0]),
+          throwsArgumentError,
+        );
+
+        // Out-of-range indices.
+        expect(
+          () => mip.setSparseSolution(cols: [-1], values: [1.0]),
+          throwsRangeError,
+        );
+        expect(
+          () => mip.setSparseSolution(cols: [4], values: [1.0]),
+          throwsRangeError,
+        );
+
+        // Duplicate indices.
+        expect(
+          () => mip.setSparseSolution(cols: [1, 1], values: [0.0, 1.0]),
+          throwsArgumentError,
+        );
+
+        // Non-finite value (exhaustiveness covered by util_test.dart).
+        expect(
+          () => mip.setSparseSolution(cols: [0], values: [double.nan]),
+          throwsArgumentError,
+        );
       });
     });
   });

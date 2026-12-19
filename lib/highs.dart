@@ -15,12 +15,14 @@
 /// Dart bindings and high-level API for [HiGHS](https://highs.dev/).
 library;
 
+export 'src/basis.dart';
 export 'src/highs_bindings.g.dart';
 export 'src/matrix.dart';
 export 'src/solution.dart';
 export 'src/solver.dart';
 export 'src/util.dart'
     show
+        BasisStatus,
         HighsException,
         MatrixFormat,
         ModelStatus,

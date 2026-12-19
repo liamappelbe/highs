@@ -155,6 +155,16 @@ void main() {
         SolutionStatus.fromValue,
       );
     });
+
+    test('BasisStatus round-trips and rejects invalid values', () {
+      expect(BasisStatus.values, hasLength(5));
+      expect(BasisStatus.lower.value, equals(kHighsBasisStatusLower));
+      _expectEnumRoundTrip(
+        BasisStatus.values,
+        (e) => e.value,
+        BasisStatus.fromValue,
+      );
+    });
   });
 
   group('checkLength', () {
@@ -239,11 +249,12 @@ void main() {
     });
   });
 
-  group('copyDoubleList and copyIntList', () {
+  group('copyDoubleList, copyIntList, and copyEnumList', () {
     test('return nullptr for empty lists', () {
       using((arena) {
         expect(copyDoubleList(arena, []), equals(ffi.nullptr));
         expect(copyIntList(arena, []), equals(ffi.nullptr));
+        expect(copyEnumList(arena, const []), equals(ffi.nullptr));
       });
     });
 
@@ -262,6 +273,16 @@ void main() {
         expect(intPtr[1], equals(-20));
         expect(intPtr[2], equals(0));
         expect(intPtr[3], equals(30));
+
+        final enumPtr = copyEnumList(arena, const [
+          BasisStatus.lower,
+          BasisStatus.basic,
+          BasisStatus.nonbasic,
+        ]);
+        expect(enumPtr, isNot(equals(ffi.nullptr)));
+        expect(enumPtr[0], equals(BasisStatus.lower.value));
+        expect(enumPtr[1], equals(BasisStatus.basic.value));
+        expect(enumPtr[2], equals(BasisStatus.nonbasic.value));
       });
     });
 

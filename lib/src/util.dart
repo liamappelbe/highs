@@ -82,22 +82,18 @@ ffi.Pointer<ffi.Char> toNativeCString(
   return ptr.cast<ffi.Char>();
 }
 
-abstract interface class _NativeEnum {
+abstract interface class NativeEnum {
   int get value;
 }
 
-T _enumFromValue<T extends _NativeEnum>(
-  List<T> values,
-  int value,
-  String name,
-) {
+T _enumFromValue<T extends NativeEnum>(List<T> values, int value, String name) {
   for (final e in values) {
     if (e.value == value) return e;
   }
   throw ArgumentError.value(value, 'value', 'Unknown $name');
 }
 
-enum ModelStatus implements _NativeEnum {
+enum ModelStatus implements NativeEnum {
   notSet(kHighsModelStatusNotset),
   loadError(kHighsModelStatusLoadError),
   modelError(kHighsModelStatusModelError),
@@ -128,7 +124,7 @@ enum ModelStatus implements _NativeEnum {
       _enumFromValue(values, value, 'ModelStatus');
 }
 
-enum ObjectiveSense implements _NativeEnum {
+enum ObjectiveSense implements NativeEnum {
   minimize(kHighsObjSenseMinimize),
   maximize(kHighsObjSenseMaximize);
 
@@ -141,7 +137,7 @@ enum ObjectiveSense implements _NativeEnum {
       _enumFromValue(values, value, 'ObjectiveSense');
 }
 
-enum VariableType implements _NativeEnum {
+enum VariableType implements NativeEnum {
   continuous(kHighsVarTypeContinuous),
   integer(kHighsVarTypeInteger),
   semiContinuous(kHighsVarTypeSemiContinuous),
@@ -166,7 +162,7 @@ enum MatrixFormat {
   const MatrixFormat(this.value);
 }
 
-enum SolutionStatus implements _NativeEnum {
+enum SolutionStatus implements NativeEnum {
   none(kHighsSolutionStatusNone),
   infeasible(kHighsSolutionStatusInfeasible),
   feasible(kHighsSolutionStatusFeasible);
@@ -178,6 +174,22 @@ enum SolutionStatus implements _NativeEnum {
 
   static SolutionStatus fromValue(int value) =>
       _enumFromValue(values, value, 'SolutionStatus');
+}
+
+enum BasisStatus implements NativeEnum {
+  lower(kHighsBasisStatusLower),
+  basic(kHighsBasisStatusBasic),
+  upper(kHighsBasisStatusUpper),
+  zero(kHighsBasisStatusZero),
+  nonbasic(kHighsBasisStatusNonbasic);
+
+  @override
+  final int value;
+
+  const BasisStatus(this.value);
+
+  static BasisStatus fromValue(int value) =>
+      _enumFromValue(values, value, 'BasisStatus');
 }
 
 /// Throws an [ArgumentError] if [actual] does not equal [expected].
@@ -240,6 +252,20 @@ ffi.Pointer<HighsInt> copyIntList(ffi.Allocator allocator, List<int> list) {
     final v = list[i];
     checkInt32(v);
     ptr[i] = v;
+  }
+  return ptr;
+}
+
+/// Allocates and copies a [List<NativeEnum>] to native [HighsInt] array memory
+/// using [allocator].
+ffi.Pointer<HighsInt> copyEnumList(
+  ffi.Allocator allocator,
+  List<NativeEnum> list,
+) {
+  if (list.isEmpty) return ffi.nullptr;
+  final ptr = allocator<HighsInt>(list.length);
+  for (var i = 0; i < list.length; i++) {
+    ptr[i] = list[i].value;
   }
   return ptr;
 }

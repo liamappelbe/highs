@@ -48,18 +48,27 @@ extension type Info._(Solver _solver) {
     }
 
     const std::string dart_name = toCamelCase(rec->name);
+    const std::string raw =
+        std::string("_solver.") + getter + "('" + rec->name + "')";
     const bool is_solution_status =
         rec->name == "primal_solution_status" ||
         rec->name == "dual_solution_status";
+    const bool is_basis_validity = rec->name == "basis_validity";
+    const std::string description =
+        is_basis_validity
+            ? "Whether the solver has a valid basis from the last "
+              "[Solver.run] call."
+            : rec->description;
+
+    std::cout << "\n/// " << description << "\n";
     if (is_solution_status) {
-      std::cout << "\n/// " << rec->description << "\n"
-                << "SolutionStatus get " << dart_name
-                << " => SolutionStatus.fromValue(_solver." << getter << "('"
-                << rec->name << "'));\n";
+      std::cout << "SolutionStatus get " << dart_name
+                << " => SolutionStatus.fromValue(" << raw << ");\n";
+    } else if (is_basis_validity) {
+      std::cout << "bool get " << dart_name << " => " << raw
+                << " == kHighsBasisValidityValid;\n";
     } else {
-      std::cout << "\n/// " << rec->description << "\n"
-                << dart_type << " get " << dart_name << " => _solver." << getter
-                << "('" << rec->name << "');\n";
+      std::cout << dart_type << " get " << dart_name << " => " << raw << ";\n";
     }
   }
 

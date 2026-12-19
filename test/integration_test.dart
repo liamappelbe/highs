@@ -1659,5 +1659,159 @@ void main() {
         );
       });
     });
+
+    group('warm starting', () {
+      Solver createKnapsackMip() {
+        final highs = _createSolver();
+        highs.passMip(
+          colCost: [8.0, 5.0, 3.0, 11.0, 7.0],
+          colLower: List.filled(5, 0.0),
+          colUpper: List.filled(5, 1.0),
+          rowLower: [-double.infinity],
+          rowUpper: [11.0],
+          a: Matrix.fromDense([
+            [4.0, 3.0, 1.0, 5.0, 4.0],
+          ]),
+          integrality: List.filled(5, VariableType.integer),
+          sense: ObjectiveSense.maximize,
+        );
+        return highs;
+      }
+
+      Solver createDistillationLp() {
+        final highs = _createSolver();
+        highs.passLp(
+          colCost: [8.0, 10.0],
+          colLower: [0.0, 0.0],
+          colUpper: [double.infinity, double.infinity],
+          rowLower: [7.0, 12.0, 6.0],
+          rowUpper: [double.infinity, double.infinity, double.infinity],
+          a: Matrix.fromDense([
+            [2.0, 2.0],
+            [3.0, 4.0],
+            [2.0, 1.0],
+          ]),
+        );
+        return highs;
+      }
+
+      test('knapsack.py full and partial MIP warm-start sequence', () {
+        const expectedCol = [1.0, 0.0, 1.0, 1.0, 0.0];
+        final highs = createKnapsackMip();
+
+        expect(highs.run(), equals(ModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(22.0, _tol));
+        final sol = highs.solution;
+        _expectVectorCloseTo(sol.colValue, expectedCol);
+
+        // Full primal warm start.
+        highs.clearSolver();
+        highs.setSolution(colValue: sol.colValue);
+        expect(highs.run(), equals(ModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(22.0, _tol));
+        _expectVectorCloseTo(highs.solution.colValue, expectedCol);
+
+        // Partial optimal warm start.
+        highs.clearSolver();
+        highs.setSparseSolution(cols: [0, 3], values: [1.0, 1.0]);
+        expect(highs.run(), equals(ModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(22.0, _tol));
+        _expectVectorCloseTo(highs.solution.colValue, expectedCol);
+
+        // Suboptimal partial warm start still reaches true optimum.
+        highs.clearSolver();
+        highs.setSparseSolution(cols: [0, 4], values: [1.0, 1.0]);
+        expect(highs.run(), equals(ModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(22.0, _tol));
+        _expectVectorCloseTo(highs.solution.colValue, expectedCol);
+      });
+
+      test('cross-solver LP basis transfer and logical basis reset '
+          '(distillation.py)', () {
+        final s1 = createDistillationLp();
+        expect(s1.run(), equals(ModelStatus.optimal));
+        expect(s1.objectiveValue, closeTo(31.2, _tol));
+        final basis = s1.basis;
+
+        final s2 = createDistillationLp();
+        s2.setBasis(basis);
+        expect(s2.run(), equals(ModelStatus.optimal));
+        expect(s2.objectiveValue, closeTo(31.2, _tol));
+        expect(s2.info.simplexIterationCount, equals(0));
+        expect(s2.info.basisValidity, isTrue);
+        _expectVectorCloseTo(s2.solution.colValue, [2.4, 1.2]);
+
+        // Reset to logical basis and solve cleanly from scratch.
+        s2.setLogicalBasis();
+        expect(s2.info.basisValidity, isFalse);
+        expect(s2.run(), equals(ModelStatus.optimal));
+        expect(s2.objectiveValue, closeTo(31.2, _tol));
+        expect(s2.info.basisValidity, isTrue);
+        _expectVectorCloseTo(s2.solution.colValue, [2.4, 1.2]);
+      });
+
+      test('raw FFI parity for Highs_getBasis, Highs_setBasis, and '
+          'Highs_setSparseSolution', () {
+        // Basis parity on distillation LP.
+        final s1 = createDistillationLp();
+        expect(s1.run(), equals(ModelStatus.optimal));
+        final wrapperBasis = s1.basis;
+
+        using((arena) {
+          final rawColStatus = arena<HighsInt>(2);
+          final rawRowStatus = arena<HighsInt>(3);
+          expect(
+            Highs_getBasis(s1.pointer, rawColStatus, rawRowStatus),
+            equals(kHighsStatusOk),
+          );
+          expect([
+            for (var i = 0; i < 2; i++) BasisStatus.fromValue(rawColStatus[i]),
+          ], equals(wrapperBasis.colStatus));
+          expect([
+            for (var i = 0; i < 3; i++) BasisStatus.fromValue(rawRowStatus[i]),
+          ], equals(wrapperBasis.rowStatus));
+
+          final sWrap = createDistillationLp();
+          final sRaw = createDistillationLp();
+          sWrap.setBasis(wrapperBasis);
+          expect(
+            Highs_setBasis(sRaw.pointer, rawColStatus, rawRowStatus),
+            equals(kHighsStatusOk),
+          );
+
+          expect(sWrap.run(), equals(ModelStatus.optimal));
+          expect(sRaw.run(), equals(ModelStatus.optimal));
+          expect(sWrap.info.simplexIterationCount, equals(0));
+          expect(sRaw.info.simplexIterationCount, equals(0));
+          expect(sWrap.objectiveValue, closeTo(sRaw.objectiveValue, _tol));
+          _expectVectorCloseTo(sWrap.solution.colValue, sRaw.solution.colValue);
+          _expectVectorCloseTo(sWrap.solution.rowDual!, sRaw.solution.rowDual!);
+        });
+
+        // Sparse solution parity on knapsack MIP.
+        final mipWrap = createKnapsackMip();
+        final mipRaw = createKnapsackMip();
+        mipWrap.setSparseSolution(cols: [0, 3], values: [1.0, 1.0]);
+        using((arena) {
+          final colsPtr = arena<HighsInt>(2)
+            ..[0] = 0
+            ..[1] = 3;
+          final valuesPtr = arena<ffi.Double>(2)
+            ..[0] = 1.0
+            ..[1] = 1.0;
+          expect(
+            Highs_setSparseSolution(mipRaw.pointer, 2, colsPtr, valuesPtr),
+            equals(kHighsStatusOk),
+          );
+        });
+        expect(mipWrap.run(), equals(ModelStatus.optimal));
+        expect(mipRaw.run(), equals(ModelStatus.optimal));
+        expect(mipWrap.objectiveValue, closeTo(mipRaw.objectiveValue, _tol));
+        _expectVectorCloseTo(
+          mipWrap.solution.colValue,
+          mipRaw.solution.colValue,
+        );
+      });
+    });
   });
 }
