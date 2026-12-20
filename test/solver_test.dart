@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import 'dart:ffi' as ffi;
+import 'dart:io';
 
 import 'package:highs/highs.dart';
 import 'package:test/test.dart';
@@ -216,6 +217,17 @@ void main() {
         () => highs.setSparseSolution(cols: const [], values: const []),
         throwsStateError,
       );
+      expect(() => highs.readModel('model.lp'), throwsStateError);
+      expect(() => highs.writeModel('model.lp'), throwsStateError);
+      expect(() => highs.writeSolution('sol.txt'), throwsStateError);
+      expect(() => highs.writeSolutionPretty('sol.txt'), throwsStateError);
+      expect(() => highs.setModelName('m'), throwsStateError);
+      expect(() => highs.setColName(0, 'x0'), throwsStateError);
+      expect(() => highs.getColName(0), throwsStateError);
+      expect(() => highs.getColByName('x0'), throwsStateError);
+      expect(() => highs.setRowName(0, 'r0'), throwsStateError);
+      expect(() => highs.getRowName(0), throwsStateError);
+      expect(() => highs.getRowByName('r0'), throwsStateError);
       expect(() => highs.info.basisValidity, throwsStateError);
       expect(() => highs.info.simplexIterationCount, throwsStateError);
       expect(() => highs.info.mipGap, throwsStateError);
@@ -2088,6 +2100,403 @@ void main() {
           () => mip.setSparseSolution(cols: [0], values: [double.nan]),
           throwsArgumentError,
         );
+      });
+    });
+
+    group('file I/O and naming', () {
+      Directory createTempDir() {
+        final dir = Directory.systemTemp.createTempSync('highs_io_test_');
+        addTearDown(() {
+          if (dir.existsSync()) {
+            dir.deleteSync(recursive: true);
+          }
+        });
+        return dir;
+      }
+
+      Solver createNamedLp() {
+        // Minimize x + 2*y subject to x + y >= 4, 2*x + y >= 5, x, y >= 0.
+        // Optimal: x = 4, y = 0, obj = 4.
+        final highs = _createSolver(silent: true);
+        highs.passLp(
+          colCost: [1.0, 2.0],
+          colLower: [0.0, 0.0],
+          colUpper: [double.infinity, double.infinity],
+          rowLower: [4.0, 5.0],
+          rowUpper: [double.infinity, double.infinity],
+          a: Matrix.fromDense([
+            [1.0, 1.0],
+            [2.0, 1.0],
+          ]),
+        );
+        highs.setModelName('test_lp');
+        highs.setColName(0, 'x_var');
+        highs.setColName(1, 'y_var');
+        highs.setRowName(0, 'c_sum');
+        highs.setRowName(1, 'c_weighted');
+        return highs;
+      }
+
+      Solver createNamedMip() {
+        // Maximize 5*x0 + 4*x1 + 3*x2 s.t. 4*x0 + 3*x1 + 2*x2 <= 6, binary.
+        // Optimal: x0 = 1, x1 = 0, x2 = 1, obj = 8.
+        final highs = _createSolver(silent: true);
+        highs.passMip(
+          sense: ObjectiveSense.maximize,
+          colCost: [5.0, 4.0, 3.0],
+          colLower: [0.0, 0.0, 0.0],
+          colUpper: [1.0, 1.0, 1.0],
+          rowLower: [-double.infinity],
+          rowUpper: [6.0],
+          a: Matrix.fromDense([
+            [4.0, 3.0, 2.0],
+          ]),
+          integrality: const [
+            VariableType.integer,
+            VariableType.integer,
+            VariableType.integer,
+          ],
+        );
+        highs.setModelName('knapsack');
+        highs.setColName(0, 'item0');
+        highs.setColName(1, 'item1');
+        highs.setColName(2, 'item2');
+        highs.setRowName(0, 'capacity');
+        return highs;
+      }
+
+      test('setModelName writes name to MPS, allows clearing, and rejects '
+          'embedded NUL', () {
+        final dir = createTempDir();
+        final highs = createNamedLp();
+
+        final mpsNamed = '${dir.path}/named.mps';
+        highs.writeModel(mpsNamed);
+        final namedText = File(mpsNamed).readAsStringSync();
+        expect(namedText, contains('NAME'));
+        expect(namedText, contains('test_lp'));
+
+        // Empty string clears the model name.
+        highs.setModelName('');
+        final mpsCleared = '${dir.path}/cleared.mps';
+        highs.writeModel(mpsCleared);
+        expect(File(mpsCleared).readAsStringSync(), isNot(contains('test_lp')));
+
+        // Embedded NUL is rejected.
+        expect(() => highs.setModelName('bad\u0000name'), throwsArgumentError);
+      });
+
+      test('column and row naming supports unnamed, partial, full, rename, '
+          'delete, and duplicate names', () {
+        final highs = _createSolver(silent: true);
+        highs.passLp(
+          colCost: [1.0, 2.0, 3.0],
+          colLower: [0.0, 0.0, 0.0],
+          colUpper: [10.0, 10.0, 10.0],
+          rowLower: [0.0, 0.0, 0.0],
+          rowUpper: [10.0, 10.0, 10.0],
+          a: Matrix.fromDense([
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+          ]),
+        );
+
+        void verifyAxis({
+          required String prefix,
+          required void Function(int, String) setName,
+          required String? Function(int) getName,
+          required int? Function(String) getByName,
+          required void Function(List<int>) deleteIndices,
+        }) {
+          // Initially unnamed.
+          for (var i = 0; i < 3; i++) {
+            expect(getName(i), isNull);
+          }
+          expect(getByName('${prefix}0'), isNull);
+          expect(getByName(''), isNull);
+
+          // Partial naming leaves other slots null.
+          setName(1, '${prefix}1');
+          expect(getName(0), isNull);
+          expect(getName(1), equals('${prefix}1'));
+          expect(getName(2), isNull);
+          expect(getByName('${prefix}1'), equals(1));
+          expect(getByName(''), isNull);
+
+          // Full naming and round-trip lookup.
+          setName(0, '${prefix}0');
+          setName(2, '${prefix}2');
+          expect(getName(0), equals('${prefix}0'));
+          expect(getName(2), equals('${prefix}2'));
+          expect(getByName('${prefix}0'), equals(0));
+          expect(getByName('${prefix}2'), equals(2));
+
+          // Renaming updates lookup.
+          final renamed = '${prefix}1_renamed';
+          setName(1, renamed);
+          expect(getName(1), equals(renamed));
+          expect(getByName('${prefix}1'), isNull);
+          expect(getByName(renamed), equals(1));
+
+          // Deleting shifts indices and updates name lookups.
+          deleteIndices([0]);
+          expect(getByName('${prefix}0'), isNull);
+          expect(getName(0), equals(renamed));
+          expect(getByName(renamed), equals(0));
+          expect(getName(1), equals('${prefix}2'));
+          expect(getByName('${prefix}2'), equals(1));
+
+          // Duplicate names succeed with warning; getByName returns null.
+          setName(1, renamed);
+          expect(getName(0), equals(renamed));
+          expect(getName(1), equals(renamed));
+          expect(getByName(renamed), isNull);
+        }
+
+        verifyAxis(
+          prefix: 'c',
+          setName: highs.setColName,
+          getName: highs.getColName,
+          getByName: highs.getColByName,
+          deleteIndices: highs.deleteCols,
+        );
+        verifyAxis(
+          prefix: 'r',
+          setName: highs.setRowName,
+          getName: highs.getRowName,
+          getByName: highs.getRowByName,
+          deleteIndices: highs.deleteRows,
+        );
+      });
+
+      test('column and row naming validates indices, empty, NUL, and 511-byte '
+          'UTF-8 limit', () {
+        final highs = _createSolver(silent: true);
+        highs.addVar(lower: 0.0, upper: 1.0);
+        highs.addRow(lower: 0.0, upper: 1.0, indices: [0], values: [1.0]);
+
+        final maxAscii = 'a' * (kHighsMaximumStringLength - 1);
+
+        void verifyValidation({
+          required void Function(int, String) setName,
+          required String? Function(int) getName,
+          required int? Function(String) getByName,
+        }) {
+          expect(() => setName(-1, 'x'), throwsRangeError);
+          expect(() => setName(1, 'x'), throwsRangeError);
+          expect(() => getName(-1), throwsRangeError);
+          expect(() => getName(1), throwsRangeError);
+
+          expect(() => setName(0, ''), throwsArgumentError);
+          expect(() => setName(0, 'a\u0000b'), throwsArgumentError);
+          expect(() => getByName('a\u0000b'), throwsArgumentError);
+
+          setName(0, maxAscii);
+          expect(getName(0), equals(maxAscii));
+          expect(getByName(maxAscii), equals(0));
+          expect(() => setName(0, '${maxAscii}a'), throwsArgumentError);
+        }
+
+        verifyValidation(
+          setName: highs.setColName,
+          getName: highs.getColName,
+          getByName: highs.getColByName,
+        );
+        verifyValidation(
+          setName: highs.setRowName,
+          getName: highs.getRowName,
+          getByName: highs.getRowByName,
+        );
+
+        // Multi-byte UTF-8: 170 * 3 = 510 bytes accepted; 171 * 3 = 513 bytes
+        // rejected.
+        final utf8Ok = '€' * 170;
+        final utf8TooLong = '€' * 171;
+        highs.setColName(0, utf8Ok);
+        expect(highs.getColName(0), equals(utf8Ok));
+        expect(() => highs.setColName(0, utf8TooLong), throwsArgumentError);
+      });
+
+      test(
+        'writeModel and readModel round-trip LP in .lp and .mps formats',
+        () {
+          final dir = createTempDir();
+          final original = createNamedLp();
+
+          for (final ext in ['lp', 'mps']) {
+            final path = '${dir.path}/model.$ext';
+            original.writeModel(path);
+            expect(File(path).existsSync(), isTrue);
+
+            final loaded = _createSolver(silent: true);
+            loaded.readModel(path);
+            expect(loaded.numCol, equals(2));
+            expect(loaded.numRow, equals(2));
+            expect(loaded.getColName(0), equals('x_var'));
+            expect(loaded.getColName(1), equals('y_var'));
+            expect(loaded.getColByName('x_var'), equals(0));
+            expect(loaded.getColByName('y_var'), equals(1));
+            expect(loaded.getRowName(0), equals('c_sum'));
+            expect(loaded.getRowName(1), equals('c_weighted'));
+            expect(loaded.getRowByName('c_sum'), equals(0));
+            expect(loaded.getRowByName('c_weighted'), equals(1));
+            _expectOptimal(loaded, 4.0, [4.0, 0.0]);
+          }
+        },
+      );
+
+      test(
+        'writeModel and readModel round-trip MIP in .mps and .lp formats',
+        () {
+          final dir = createTempDir();
+          final original = createNamedMip();
+
+          for (final ext in ['mps', 'lp']) {
+            final path = '${dir.path}/mip.$ext';
+            original.writeModel(path);
+            expect(File(path).existsSync(), isTrue);
+
+            final loaded = _createSolver(silent: true);
+            loaded.readModel(path);
+            expect(loaded.numCol, equals(3));
+            expect(loaded.numRow, equals(1));
+            for (var i = 0; i < 3; i++) {
+              expect(loaded.getColIntegrality(i), equals(VariableType.integer));
+              expect(loaded.getColName(i), equals('item$i'));
+            }
+            expect(loaded.getRowName(0), equals('capacity'));
+            _expectOptimal(loaded, 8.0, [1.0, 0.0, 1.0]);
+          }
+        },
+      );
+
+      test('writeModel normalizes unnamed model and reads back cleanly', () {
+        final dir = createTempDir();
+        final highs = _createSolver(silent: true);
+        highs.passLp(
+          colCost: [2.0, 3.0],
+          colLower: [1.0, 0.0],
+          colUpper: [10.0, 10.0],
+          rowLower: [3.0],
+          rowUpper: [double.infinity],
+          a: Matrix.fromDense([
+            [1.0, 1.0],
+          ]),
+        );
+
+        final path = '${dir.path}/unnamed.mps';
+        highs.writeModel(path);
+        // writeModel normalizes missing names in place on the solver.
+        expect(highs.getColName(0), isNotNull);
+        expect(highs.getRowName(0), isNotNull);
+
+        final loaded = _createSolver(silent: true);
+        loaded.readModel(path);
+        expect(loaded.numCol, equals(2));
+        expect(loaded.numRow, equals(1));
+        expect(loaded.getColName(0), isNotNull);
+        expect(loaded.getRowName(0), isNotNull);
+        // Min 2*x + 3*y s.t. x + y >= 3, x >= 1, y >= 0 -> x = 3, y = 0, obj 6.
+        _expectOptimal(loaded, 6.0, [3.0, 0.0]);
+      });
+
+      test('readModel and writeModel handle invalid paths and files', () {
+        final dir = createTempDir();
+        final highs = createNamedLp();
+
+        // Empty path and embedded NUL.
+        expect(() => highs.readModel(''), throwsArgumentError);
+        expect(() => highs.readModel('a\u0000.lp'), throwsArgumentError);
+        expect(() => highs.writeModel(''), throwsArgumentError);
+        expect(() => highs.writeModel('a\u0000.lp'), throwsArgumentError);
+
+        // Nonexistent file.
+        expect(
+          () => highs.readModel('${dir.path}/missing.lp'),
+          throwsA(isA<HighsException>()),
+        );
+
+        // Unsupported extensions (.txt, .mps.gz with ZLIB=OFF).
+        final txtPath = '${dir.path}/model.txt';
+        File(txtPath).writeAsStringSync('not a model');
+        expect(() => highs.readModel(txtPath), throwsA(isA<HighsException>()));
+        expect(
+          () => highs.writeModel('${dir.path}/out.txt'),
+          throwsA(isA<HighsException>()),
+        );
+        expect(
+          () => highs.writeModel('${dir.path}/out.mps.gz'),
+          throwsA(isA<HighsException>()),
+        );
+
+        // Malformed .lp file.
+        final badLp = '${dir.path}/malformed.lp';
+        File(badLp).writeAsStringSync('Minimize\n  obj: +++ invalid ???\n');
+        expect(() => highs.readModel(badLp), throwsA(isA<HighsException>()));
+      });
+
+      test('writeSolution and writeSolutionPretty write before and after LP '
+          'and MIP runs and normalize unnamed models', () {
+        final dir = createTempDir();
+        final lp = createNamedLp();
+
+        void expectSolutionsContain(
+          Solver solver,
+          String prefix,
+          List<String> expected,
+        ) {
+          final rawPath = '${dir.path}/${prefix}_raw.sol';
+          final prettyPath = '${dir.path}/${prefix}_pretty.sol';
+          solver.writeSolution(rawPath);
+          solver.writeSolutionPretty(prettyPath);
+          final rawText = File(rawPath).readAsStringSync();
+          final prettyText = File(prettyPath).readAsStringSync();
+          for (final snippet in expected) {
+            expect(rawText, contains(snippet));
+            expect(prettyText, contains(snippet));
+          }
+        }
+
+        // Before run(): writes Not Set status.
+        expectSolutionsContain(lp, 'pre', ['Not Set']);
+
+        // After LP run(): contains Optimal and solution values/names.
+        expect(lp.run(), equals(ModelStatus.optimal));
+        expectSolutionsContain(lp, 'lp', ['Optimal', 'x_var', '4']);
+
+        // After MIP run().
+        final mip = createNamedMip();
+        expect(mip.run(), equals(ModelStatus.optimal));
+        expectSolutionsContain(mip, 'mip', ['Optimal', 'item0']);
+
+        // In-place name normalization on unnamed models for both writers.
+        for (final (suffix, write) in [
+          ('raw', (Solver s, String p) => s.writeSolution(p)),
+          ('pretty', (Solver s, String p) => s.writeSolutionPretty(p)),
+        ]) {
+          final unnamed = _createSolver(silent: true);
+          unnamed.addCol(cost: 1.0, lower: 0.0, upper: 5.0);
+          unnamed.addRow(lower: 1.0, indices: [0], values: [1.0]);
+          expect(unnamed.getColName(0), isNull);
+          expect(unnamed.getRowName(0), isNull);
+          expect(unnamed.run(), equals(ModelStatus.optimal));
+          write(unnamed, '${dir.path}/unnamed_$suffix.sol');
+          expect(unnamed.getColName(0), isNotNull);
+          expect(unnamed.getRowName(0), isNotNull);
+        }
+      });
+
+      test('writeSolution and writeSolutionPretty reject invalid paths', () {
+        final dir = createTempDir();
+        final highs = createNamedLp();
+        final unwritable = '${dir.path}/no_such_dir/sol.txt';
+
+        for (final write in [highs.writeSolution, highs.writeSolutionPretty]) {
+          expect(() => write(''), throwsArgumentError);
+          expect(() => write('a\u0000.sol'), throwsArgumentError);
+          expect(() => write(unwritable), throwsA(isA<HighsException>()));
+        }
       });
     });
   });

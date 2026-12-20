@@ -52,15 +52,19 @@ void checkInt32(int value, [String? name]) {
 
 /// Converts [value] to a NUL-terminated UTF-8 C string allocated in [arena].
 ///
-/// Throws an [ArgumentError] if [value] contains an embedded NUL character
-/// (`\u0000`) or if [maxBytes] is provided and the UTF-8 encoding exceeds
-/// [maxBytes] bytes.
+/// Throws an [ArgumentError] if [allowEmpty] is false and [value] is empty,
+/// if [value] contains an embedded NUL character (`\u0000`), or if [maxBytes]
+/// is provided and the UTF-8 encoding exceeds [maxBytes] bytes.
 ffi.Pointer<ffi.Char> toNativeCString(
   Arena arena,
   String value, {
   String? name,
   int? maxBytes,
+  bool allowEmpty = true,
 }) {
+  if (!allowEmpty && value.isEmpty) {
+    throw ArgumentError.value(value, name, 'String must not be empty.');
+  }
   if (value.contains('\u0000')) {
     throw ArgumentError.value(
       value,
@@ -80,6 +84,67 @@ ffi.Pointer<ffi.Char> toNativeCString(
   ptr.asTypedList(bytes.length).setAll(0, bytes);
   ptr[bytes.length] = 0;
   return ptr.cast<ffi.Char>();
+}
+
+/// Marshals [value] via [toNativeCString], invokes [fn], and checks the
+/// returned HiGHS status for [operation].
+void withNativeString(
+  String value,
+  int Function(ffi.Pointer<ffi.Char> ptr) fn,
+  String operation, {
+  String? name,
+  int? maxBytes,
+  bool allowEmpty = true,
+}) {
+  using((arena) {
+    final ptr = toNativeCString(
+      arena,
+      value,
+      name: name,
+      maxBytes: maxBytes,
+      allowEmpty: allowEmpty,
+    );
+    checkStatus(fn(ptr), operation);
+  });
+}
+
+/// Reads a HiGHS name into a fixed-size [kHighsMaximumStringLength]-byte
+/// buffer using [fn].
+///
+/// Returns `null` if [fn] reports [kHighsStatusError] or writes an empty
+/// string (for unnamed slots in partially-named models).
+String? readNativeName(
+  int Function(ffi.Pointer<ffi.Char> buf) fn,
+  String operation,
+) {
+  return using((arena) {
+    final buf = arena<ffi.Char>(kHighsMaximumStringLength);
+    final status = fn(buf);
+    if (status == kHighsStatusError) return null;
+    checkStatus(status, operation);
+    final value = buf.cast<Utf8>().toDartString();
+    return value.isEmpty ? null : value;
+  });
+}
+
+/// Looks up a HiGHS index by [name] using [fn].
+///
+/// Throws an [ArgumentError] if [name] contains an embedded NUL character.
+/// Returns `null` if [name] is empty or if [fn] reports [kHighsStatusError].
+int? lookupIndexByName(
+  String name,
+  int Function(ffi.Pointer<ffi.Char> namePtr, ffi.Pointer<HighsInt> outPtr) fn,
+  String operation,
+) {
+  if (name.isEmpty) return null;
+  return using((arena) {
+    final namePtr = toNativeCString(arena, name, name: 'name');
+    final outPtr = arena<HighsInt>();
+    final status = fn(namePtr, outPtr);
+    if (status == kHighsStatusError) return null;
+    checkStatus(status, operation);
+    return outPtr.value;
+  });
 }
 
 abstract interface class NativeEnum {

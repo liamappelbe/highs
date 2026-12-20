@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import 'dart:ffi' as ffi;
+import 'dart:io';
 
 import 'package:ffi/ffi.dart';
 import 'package:highs/highs.dart';
@@ -1811,6 +1812,219 @@ void main() {
           mipWrap.solution.colValue,
           mipRaw.solution.colValue,
         );
+      });
+    });
+
+    group('file I/O and naming', () {
+      Directory createTempDir() {
+        final dir = Directory.systemTemp.createTempSync('highs_int_io_');
+        addTearDown(() {
+          if (dir.existsSync()) {
+            dir.deleteSync(recursive: true);
+          }
+        });
+        return dir;
+      }
+
+      test('distillation.py named LP .lp and .mps round-trip and solution '
+          'writing', () {
+        const denseA = [
+          [2.0, 2.0],
+          [3.0, 4.0],
+          [2.0, 1.0],
+        ];
+        const colCost = [8.0, 10.0];
+        const colLower = [0.0, 0.0];
+        const colUpper = [double.infinity, double.infinity];
+        const rowLower = [7.0, 12.0, 6.0];
+        const rowUpper = [double.infinity, double.infinity, double.infinity];
+        const colNames = ['TypeA', 'TypeB'];
+        const rowNames = ['Product1', 'Product2', 'Product3'];
+
+        final dir = createTempDir();
+        final original = _createSolver();
+        original.passLp(
+          colCost: colCost,
+          colLower: colLower,
+          colUpper: colUpper,
+          rowLower: rowLower,
+          rowUpper: rowUpper,
+          a: Matrix.fromDense(denseA),
+        );
+        original.setModelName('distillation');
+        for (var j = 0; j < colNames.length; j++) {
+          original.setColName(j, colNames[j]);
+        }
+        for (var i = 0; i < rowNames.length; i++) {
+          original.setRowName(i, rowNames[i]);
+        }
+
+        for (final ext in ['lp', 'mps']) {
+          final modelPath = '${dir.path}/distillation.$ext';
+          original.writeModel(modelPath);
+
+          final loaded = _createSolver();
+          loaded.readModel(modelPath);
+          expect(loaded.numCol, equals(2));
+          expect(loaded.numRow, equals(3));
+          for (var j = 0; j < colNames.length; j++) {
+            expect(loaded.getColName(j), equals(colNames[j]));
+            expect(loaded.getColByName(colNames[j]), equals(j));
+          }
+          for (var i = 0; i < rowNames.length; i++) {
+            expect(loaded.getRowName(i), equals(rowNames[i]));
+            expect(loaded.getRowByName(rowNames[i]), equals(i));
+          }
+
+          expect(loaded.run(), equals(ModelStatus.optimal));
+          expect(loaded.objectiveValue, closeTo(31.2, _tol));
+          final sol = loaded.solution;
+          _expectVectorCloseTo(sol.colValue, [2.4, 1.2]);
+          _expectLpKktInvariants(
+            colCost: colCost,
+            colLower: colLower,
+            colUpper: colUpper,
+            rowLower: rowLower,
+            rowUpper: rowUpper,
+            denseA: denseA,
+            sense: ObjectiveSense.minimize,
+            offset: 0.0,
+            objectiveValue: loaded.objectiveValue,
+            sol: sol,
+          );
+
+          final rawSolPath = '${dir.path}/distillation_${ext}_raw.sol';
+          final prettySolPath = '${dir.path}/distillation_${ext}_pretty.sol';
+          loaded.writeSolution(rawSolPath);
+          loaded.writeSolutionPretty(prettySolPath);
+          for (final text in [
+            File(rawSolPath).readAsStringSync(),
+            File(prettySolPath).readAsStringSync(),
+          ]) {
+            expect(text, contains('Optimal'));
+            for (final name in [...colNames, ...rowNames]) {
+              expect(text, contains(name));
+            }
+          }
+        }
+      });
+
+      test('knapsack.py named 0-1 MIP .mps and .lp round-trip', () {
+        const colNames = ['item0', 'item1', 'item2', 'item3', 'item4'];
+        final dir = createTempDir();
+
+        final original = _createSolver();
+        original.passMip(
+          colCost: [8.0, 5.0, 3.0, 11.0, 7.0],
+          colLower: List.filled(5, 0.0),
+          colUpper: List.filled(5, 1.0),
+          rowLower: [-double.infinity],
+          rowUpper: [11.0],
+          a: Matrix.fromDense([
+            [4.0, 3.0, 1.0, 5.0, 4.0],
+          ]),
+          integrality: List.filled(5, VariableType.integer),
+          sense: ObjectiveSense.maximize,
+        );
+        original.setModelName('knapsack');
+        for (var j = 0; j < colNames.length; j++) {
+          original.setColName(j, colNames[j]);
+        }
+        original.setRowName(0, 'weight_limit');
+
+        for (final ext in ['mps', 'lp']) {
+          final modelPath = '${dir.path}/knapsack.$ext';
+          original.writeModel(modelPath);
+
+          final loaded = _createSolver();
+          loaded.readModel(modelPath);
+          expect(loaded.numCol, equals(5));
+          expect(loaded.numRow, equals(1));
+          for (var j = 0; j < colNames.length; j++) {
+            expect(loaded.getColIntegrality(j), equals(VariableType.integer));
+            expect(loaded.getColName(j), equals(colNames[j]));
+            expect(loaded.getColByName(colNames[j]), equals(j));
+          }
+          expect(loaded.getRowName(0), equals('weight_limit'));
+          expect(loaded.getRowByName('weight_limit'), equals(0));
+
+          expect(loaded.run(), equals(ModelStatus.optimal));
+          expect(loaded.objectiveValue, closeTo(22.0, _tol));
+          final sol = loaded.solution;
+          _expectVectorCloseTo(sol.colValue, [1.0, 0.0, 1.0, 1.0, 0.0]);
+          expect(sol.colDual, isNull);
+          expect(sol.rowDual, isNull);
+        }
+      });
+
+      test('raw FFI parity for naming and model file I/O', () {
+        final dir = createTempDir();
+        final sWrap = _createSolver();
+        final sRaw = _createSolver();
+        _passCanonicalModel(sWrap);
+        _passCanonicalModel(sRaw);
+
+        sWrap.setColName(0, 'x_alpha');
+        sWrap.setColName(1, 'x_beta');
+        final wrapPath = '${dir.path}/wrap.mps';
+        final rawPath = '${dir.path}/raw.mps';
+        sWrap.writeModel(wrapPath);
+
+        using((arena) {
+          final n0 = 'x_alpha'.toNativeUtf8(allocator: arena).cast<ffi.Char>();
+          final n1 = 'x_beta'.toNativeUtf8(allocator: arena).cast<ffi.Char>();
+          expect(
+            Highs_passColName(sRaw.pointer, 0, n0),
+            equals(kHighsStatusOk),
+          );
+          expect(
+            Highs_passColName(sRaw.pointer, 1, n1),
+            equals(kHighsStatusOk),
+          );
+
+          final buf = arena<ffi.Char>(kHighsMaximumStringLength);
+          expect(
+            Highs_getColName(sRaw.pointer, 0, buf),
+            equals(kHighsStatusOk),
+          );
+          expect(buf.cast<Utf8>().toDartString(), equals(sWrap.getColName(0)));
+
+          final outCol = arena<HighsInt>();
+          expect(
+            Highs_getColByName(sRaw.pointer, n1, outCol),
+            equals(kHighsStatusOk),
+          );
+          expect(outCol.value, equals(sWrap.getColByName('x_beta')));
+
+          final rawPathPtr = rawPath
+              .toNativeUtf8(allocator: arena)
+              .cast<ffi.Char>();
+          expect(
+            Highs_writeModel(sRaw.pointer, rawPathPtr),
+            anyOf(equals(kHighsStatusOk), equals(kHighsStatusWarning)),
+          );
+
+          final loadedWrap = _createSolver();
+          final loadedRaw = _createSolver();
+          loadedWrap.readModel(wrapPath);
+          expect(
+            Highs_readModel(loadedRaw.pointer, rawPathPtr),
+            equals(kHighsStatusOk),
+          );
+
+          expect(loadedWrap.run(), equals(ModelStatus.optimal));
+          expect(loadedRaw.run(), equals(ModelStatus.optimal));
+          expect(
+            loadedWrap.objectiveValue,
+            closeTo(loadedRaw.objectiveValue, _tol),
+          );
+          _expectVectorCloseTo(
+            loadedWrap.solution.colValue,
+            loadedRaw.solution.colValue,
+          );
+          expect(loadedWrap.getColName(0), equals(loadedRaw.getColName(0)));
+          expect(loadedWrap.getColName(1), equals(loadedRaw.getColName(1)));
+        });
       });
     });
   });

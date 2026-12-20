@@ -961,6 +961,203 @@ class Solver implements ffi.Finalizable {
     });
   }
 
+  /// Reads a model from [path] (such as `.mps` or `.lp` format) into this
+  /// solver instance, replacing the incumbent model and clearing any previous
+  /// solution or basis while preserving solver options.
+  ///
+  /// Compressed files (such as `.gz`) are not supported because the bundled
+  /// HiGHS library is built without zlib (`ZLIB=OFF`).
+  ///
+  /// Warning: avoid calling [getColName] or [getRowName] on untrusted model
+  /// files that may contain names of 512 or more UTF-8 bytes, as upstream
+  /// `Highs_getColName`/`Highs_getRowName` copy into a fixed 512-byte C buffer
+  /// via `strcpy`.
+  ///
+  /// Throws an [ArgumentError] if [path] is empty or contains an embedded NUL
+  /// character, or a [HighsException] if reading fails.
+  void readModel(String path) =>
+      _withPath(path, Highs_readModel, 'Highs_readModel');
+
+  /// Writes the incumbent model to [path] (such as `.mps` or `.lp` format).
+  ///
+  /// Warning: HiGHS normalizes missing, duplicate, or invalid column and row
+  /// names in place on this [Solver] before writing (returning
+  /// `kHighsStatusWarning`, which is accepted). Subsequent [getColName],
+  /// [getRowName], [getColByName], and [getRowByName] calls will reflect the
+  /// normalized names.
+  ///
+  /// Throws an [ArgumentError] if [path] is empty or contains an embedded NUL
+  /// character, or a [HighsException] if writing fails.
+  void writeModel(String path) =>
+      _withPath(path, Highs_writeModel, 'Highs_writeModel');
+
+  /// Writes the current solution information (including dual and basis status,
+  /// if available) to [path] in HiGHS raw solution format.
+  ///
+  /// Warning: HiGHS normalizes missing, duplicate, or invalid column and row
+  /// names in place on this [Solver] before writing (returning
+  /// `kHighsStatusWarning`, which is accepted). Subsequent [getColName],
+  /// [getRowName], [getColByName], and [getRowByName] calls will reflect the
+  /// normalized names.
+  ///
+  /// See [writeSolutionPretty] for human-readable output. Throws an
+  /// [ArgumentError] if [path] is empty or contains an embedded NUL character,
+  /// or a [HighsException] if writing fails.
+  void writeSolution(String path) =>
+      _withPath(path, Highs_writeSolution, 'Highs_writeSolution');
+
+  /// Writes the current solution information (including dual and basis status,
+  /// if available) to [path] in a human-readable format.
+  ///
+  /// Warning: HiGHS normalizes missing, duplicate, or invalid column and row
+  /// names in place on this [Solver] before writing (returning
+  /// `kHighsStatusWarning`, which is accepted). Subsequent [getColName],
+  /// [getRowName], [getColByName], and [getRowByName] calls will reflect the
+  /// normalized names.
+  ///
+  /// See [writeSolution] for HiGHS raw solution format. Throws an
+  /// [ArgumentError] if [path] is empty or contains an embedded NUL character,
+  /// or a [HighsException] if writing fails.
+  void writeSolutionPretty(String path) =>
+      _withPath(path, Highs_writeSolutionPretty, 'Highs_writeSolutionPretty');
+
+  /// Sets the name of the incumbent model to [name].
+  ///
+  /// Passing an empty string clears the model name. Throws an [ArgumentError]
+  /// if [name] contains an embedded NUL character.
+  void setModelName(String name) {
+    final p = pointer;
+    withNativeString(
+      name,
+      (ptr) => Highs_passModelName(p, ptr),
+      'Highs_passModelName',
+      name: 'name',
+    );
+  }
+
+  /// Sets the name of column [col] to [name].
+  ///
+  /// Throws a [RangeError] if [col] is out of bounds. Throws an [ArgumentError]
+  /// if [name] is empty, contains an embedded NUL character, or exceeds 511
+  /// UTF-8 bytes (`kHighsMaximumStringLength - 1`). Duplicate names are
+  /// accepted by HiGHS with a warning, after which [getColByName] returns
+  /// `null` for the duplicated name.
+  void setColName(int col, String name) => _setIndexedName(
+    col,
+    'col',
+    Highs_getNumCol(pointer),
+    name,
+    Highs_passColName,
+    'Highs_passColName',
+  );
+
+  /// Returns the name of column [col], or `null` if it is unnamed.
+  ///
+  /// Throws a [RangeError] if [col] is out of bounds. Note: upstream
+  /// `Highs_getColName` copies into a fixed 512-byte C buffer (511 UTF-8 bytes
+  /// plus NUL); avoid calling this on models loaded via [readModel] from
+  /// untrusted files that may contain longer names.
+  String? getColName(int col) {
+    final p = pointer;
+    checkIndex(col, Highs_getNumCol(p), 'col');
+    return readNativeName(
+      (buf) => Highs_getColName(p, col, buf),
+      'Highs_getColName',
+    );
+  }
+
+  /// Returns the 0-based index of the column named [name], or `null` if [name]
+  /// is empty, not found, or duplicated.
+  ///
+  /// Throws an [ArgumentError] if [name] contains an embedded NUL character.
+  int? getColByName(String name) {
+    final p = pointer;
+    return lookupIndexByName(
+      name,
+      (namePtr, outPtr) => Highs_getColByName(p, namePtr, outPtr),
+      'Highs_getColByName',
+    );
+  }
+
+  /// Sets the name of row [row] to [name].
+  ///
+  /// Throws a [RangeError] if [row] is out of bounds. Throws an [ArgumentError]
+  /// if [name] is empty, contains an embedded NUL character, or exceeds 511
+  /// UTF-8 bytes (`kHighsMaximumStringLength - 1`). Duplicate names are
+  /// accepted by HiGHS with a warning, after which [getRowByName] returns
+  /// `null` for the duplicated name.
+  void setRowName(int row, String name) => _setIndexedName(
+    row,
+    'row',
+    Highs_getNumRow(pointer),
+    name,
+    Highs_passRowName,
+    'Highs_passRowName',
+  );
+
+  /// Returns the name of row [row], or `null` if it is unnamed.
+  ///
+  /// Throws a [RangeError] if [row] is out of bounds. Note: upstream
+  /// `Highs_getRowName` copies into a fixed 512-byte C buffer (511 UTF-8 bytes
+  /// plus NUL); avoid calling this on models loaded via [readModel] from
+  /// untrusted files that may contain longer names.
+  String? getRowName(int row) {
+    final p = pointer;
+    checkIndex(row, Highs_getNumRow(p), 'row');
+    return readNativeName(
+      (buf) => Highs_getRowName(p, row, buf),
+      'Highs_getRowName',
+    );
+  }
+
+  /// Returns the 0-based index of the row named [name], or `null` if [name] is
+  /// empty, not found, or duplicated.
+  ///
+  /// Throws an [ArgumentError] if [name] contains an embedded NUL character.
+  int? getRowByName(String name) {
+    final p = pointer;
+    return lookupIndexByName(
+      name,
+      (namePtr, outPtr) => Highs_getRowByName(p, namePtr, outPtr),
+      'Highs_getRowByName',
+    );
+  }
+
+  void _withPath(
+    String path,
+    int Function(ffi.Pointer<ffi.Void> p, ffi.Pointer<ffi.Char> ptr) fn,
+    String operation,
+  ) {
+    final p = pointer;
+    withNativeString(
+      path,
+      (ptr) => fn(p, ptr),
+      operation,
+      name: 'path',
+      allowEmpty: false,
+    );
+  }
+
+  void _setIndexedName(
+    int index,
+    String indexName,
+    int dim,
+    String value,
+    int Function(ffi.Pointer<ffi.Void> p, int i, ffi.Pointer<ffi.Char> ptr) fn,
+    String operation,
+  ) {
+    final p = pointer;
+    checkIndex(index, dim, indexName);
+    withNativeString(
+      value,
+      (ptr) => fn(p, index, ptr),
+      operation,
+      name: 'name',
+      maxBytes: kHighsMaximumStringLength - 1,
+      allowEmpty: false,
+    );
+  }
+
   /// Typed read-only accessors for HiGHS solver info.
   Info get info => Info._(this);
 

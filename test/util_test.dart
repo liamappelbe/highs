@@ -119,6 +119,137 @@ void main() {
         );
       });
     });
+
+    test('handles empty strings according to allowEmpty', () {
+      using((arena) {
+        final empty = toNativeCString(arena, '');
+        expect(empty.cast<Utf8>().toDartString(), equals(''));
+        expect(
+          () => toNativeCString(arena, '', name: 's', allowEmpty: false),
+          throwsA(isA<ArgumentError>().having((e) => e.name, 'name', 's')),
+        );
+      });
+    });
+  });
+
+  group('withNativeString, readNativeName, and lookupIndexByName', () {
+    test('withNativeString marshals string and checks status', () {
+      String? captured;
+      withNativeString(
+        'model.lp',
+        (ptr) {
+          captured = ptr.cast<Utf8>().toDartString();
+          return kHighsStatusOk;
+        },
+        'Highs_readModel',
+        name: 'filename',
+        allowEmpty: false,
+      );
+      expect(captured, equals('model.lp'));
+
+      expect(
+        () => withNativeString(
+          '',
+          (_) => kHighsStatusOk,
+          'Highs_readModel',
+          name: 'filename',
+          allowEmpty: false,
+        ),
+        throwsArgumentError,
+      );
+      expect(
+        () => withNativeString(
+          'bad\u0000name',
+          (_) => kHighsStatusOk,
+          'Highs_readModel',
+          name: 'path',
+        ),
+        throwsArgumentError,
+      );
+      expect(
+        () => withNativeString(
+          'abcdef',
+          (_) => kHighsStatusOk,
+          'Highs_passColName',
+          name: 'name',
+          maxBytes: 5,
+        ),
+        throwsArgumentError,
+      );
+      expect(
+        () => withNativeString(
+          'model.lp',
+          (_) => kHighsStatusError,
+          'Highs_readModel',
+        ),
+        throwsA(isA<HighsException>()),
+      );
+    });
+
+    test('readNativeName returns string, null on error/empty, or throws', () {
+      final ok = readNativeName((buf) {
+        final bytes = buf.cast<ffi.Uint8>();
+        bytes[0] = 0x78; // 'x'
+        bytes[1] = 0x30; // '0'
+        bytes[2] = 0;
+        return kHighsStatusOk;
+      }, 'Highs_getColName');
+      expect(ok, equals('x0'));
+
+      final empty = readNativeName((buf) {
+        buf.cast<ffi.Uint8>()[0] = 0;
+        return kHighsStatusOk;
+      }, 'Highs_getColName');
+      expect(empty, isNull);
+
+      final err = readNativeName((_) => kHighsStatusError, 'Highs_getColName');
+      expect(err, isNull);
+
+      expect(
+        () => readNativeName((_) => 99, 'Highs_getColName'),
+        throwsA(isA<HighsException>()),
+      );
+    });
+
+    test('lookupIndexByName returns index, null on empty/error, or throws', () {
+      var called = false;
+      expect(
+        lookupIndexByName('', (_, _) {
+          called = true;
+          return kHighsStatusOk;
+        }, 'Highs_getColByName'),
+        isNull,
+      );
+      expect(called, isFalse);
+
+      expect(
+        () => lookupIndexByName(
+          'x\u0000y',
+          (_, _) => kHighsStatusOk,
+          'Highs_getColByName',
+        ),
+        throwsArgumentError,
+      );
+
+      final found = lookupIndexByName('x1', (namePtr, outPtr) {
+        expect(namePtr.cast<Utf8>().toDartString(), equals('x1'));
+        outPtr.value = 3;
+        return kHighsStatusOk;
+      }, 'Highs_getColByName');
+      expect(found, equals(3));
+
+      final notFound = lookupIndexByName(
+        'missing',
+        (_, _) => kHighsStatusError,
+        'Highs_getColByName',
+      );
+      expect(notFound, isNull);
+
+      expect(
+        () => lookupIndexByName('x1', (_, _) => 99, 'Highs_getColByName'),
+        throwsA(isA<HighsException>()),
+      );
+    });
   });
 
   group('Enums', () {
