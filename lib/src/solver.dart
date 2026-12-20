@@ -19,6 +19,7 @@ import 'package:ffi/ffi.dart';
 
 import 'basis.dart';
 import 'highs_bindings.g.dart';
+import 'iis.dart';
 import 'matrix.dart';
 import 'solution.dart';
 import 'util.dart';
@@ -802,6 +803,203 @@ class Solver implements ffi.Finalizable {
     return modelStatus;
   }
 
+  /// Computes and returns an immutable irreducible infeasible subsystem ([Iis])
+  /// for the incumbent model.
+  ///
+  /// Behavior depends on `options.iisStrategy`: the default
+  /// [kHighsIisStrategyLight] only detects trivial bound or row-value-bound
+  /// infeasibilities. Set `options.iisStrategy` to
+  /// [kHighsIisStrategyFromLpRowPriority] or
+  /// [kHighsIisStrategyFromLpColPriority] for full LP IIS computation.
+  ///
+  /// Returns empty `colIndex`/`rowIndex` when the model is feasible
+  /// (`colStatus`/`rowStatus` entries [IisStatus.notInConflict]) or when the
+  /// light strategy cannot diagnose a nontrivial conflict
+  /// ([IisStatus.maybeInConflict]). Columns appearing in conflicting rows may
+  /// have bound status [IisBoundStatus.free] when their own bounds are not
+  /// needed.
+  ///
+  /// Only LP models (or the LP relaxation of MIPs) are supported; integer-only
+  /// infeasibility is not diagnosed. If HiGHS returns a warning
+  /// ([kHighsStatusWarning]), `colStatus` and `rowStatus` on the returned [Iis]
+  /// are `null`. Throws a [HighsException] if the native call fails.
+  Iis getIis() {
+    final p = pointer;
+    final nCol = Highs_getNumCol(p);
+    final nRow = Highs_getNumRow(p);
+    return using((arena) {
+      final iisNumColPtr = arena<HighsInt>();
+      final iisNumRowPtr = arena<HighsInt>();
+      final colIndexPtr = allocIntList(arena, nCol);
+      final colBoundPtr = allocIntList(arena, nCol);
+      final rowIndexPtr = allocIntList(arena, nRow);
+      final rowBoundPtr = allocIntList(arena, nRow);
+
+      // Pass null for col_status/row_status on the first call to avoid an
+      // upstream HiGHS OOB vector read when LP IIS computation fails with
+      // kHighsStatusWarning.
+      final status = Highs_getIis(
+        p,
+        iisNumColPtr,
+        iisNumRowPtr,
+        colIndexPtr,
+        rowIndexPtr,
+        colBoundPtr,
+        rowBoundPtr,
+        ffi.nullptr,
+        ffi.nullptr,
+      );
+      checkStatus(status, 'Highs_getIis');
+
+      final iisNumCol = iisNumColPtr.value;
+      final iisNumRow = iisNumRowPtr.value;
+      final colIndex = [for (var i = 0; i < iisNumCol; i++) colIndexPtr[i]];
+      final colBound = readEnumList(
+        colBoundPtr,
+        iisNumCol,
+        IisBoundStatus.fromValue,
+      );
+      // Filter dropped rows (upstream kIisBoundStatusDropped == -1) that
+      // HiGHS can leave uncompacted on kHighsStatusWarning (e.g. time limit
+      // on a model with free rows).
+      final rowIndex = <int>[];
+      final rowBound = <IisBoundStatus>[];
+      for (var i = 0; i < iisNumRow; i++) {
+        final bound = rowBoundPtr[i];
+        if (bound < kHighsIisBoundFree) continue;
+        rowIndex.add(rowIndexPtr[i]);
+        rowBound.add(IisBoundStatus.fromValue(bound));
+      }
+
+      List<IisStatus>? colStatus;
+      List<IisStatus>? rowStatus;
+      if (status == kHighsStatusOk) {
+        if (nCol == 0 && nRow == 0) {
+          colStatus = const [];
+          rowStatus = const [];
+        } else {
+          final colStatusPtr = allocIntList(arena, nCol);
+          final rowStatusPtr = allocIntList(arena, nRow);
+          checkStatus(
+            Highs_getIis(
+              p,
+              iisNumColPtr,
+              iisNumRowPtr,
+              ffi.nullptr,
+              ffi.nullptr,
+              ffi.nullptr,
+              ffi.nullptr,
+              colStatusPtr,
+              rowStatusPtr,
+            ),
+            'Highs_getIis',
+          );
+          colStatus = readEnumList(colStatusPtr, nCol, IisStatus.fromValue);
+          rowStatus = readEnumList(rowStatusPtr, nRow, IisStatus.fromValue);
+        }
+      }
+
+      return Iis(
+        colIndex: colIndex,
+        rowIndex: rowIndex,
+        colBound: colBound,
+        rowBound: rowBound,
+        colStatus: colStatus,
+        rowStatus: rowStatus,
+      );
+    });
+  }
+
+  /// Solves a feasibility relaxation of the incumbent model by minimizing a
+  /// weighted sum of bound and constraint violations.
+  ///
+  /// Global penalties default to `-1.0` (relaxation disabled). Negative
+  /// penalties forbid relaxing the corresponding bound, `0.0` allows free
+  /// relaxation, and positive finite values set the linear violation weight.
+  /// When provided, [localLowerPenalty] (length [numCol]), [localUpperPenalty]
+  /// (length [numCol]), and [localRhsPenalty] (length [numRow]) override the
+  /// corresponding global penalty.
+  ///
+  /// Throws an [ArgumentError] if any penalty is `NaN` or `+double.infinity`,
+  /// if any local penalty list has a mismatched length, or if no bound or
+  /// constraint in the model has a non-negative effective penalty. Throws a
+  /// [HighsException] if the native call fails.
+  ///
+  /// Supports both LP and MIP models. The original model and [modelStatus] are
+  /// restored afterward, while [basis] is invalidated until the next [run];
+  /// inspect [solution] (primal `colValue`/`rowValue`; duals are `null`) and
+  /// [objectiveValue] (total weighted violation) for the relaxed result.
+  ///
+  /// Warning (upstream HiGHS v1.16.1): ensure enough bounds or constraints
+  /// have non-negative penalties so the relaxed problem is feasible. A partial
+  /// relaxation that remains infeasible can crash upstream HiGHS.
+  void feasibilityRelaxation({
+    double globalLowerPenalty = -1.0,
+    double globalUpperPenalty = -1.0,
+    double globalRhsPenalty = -1.0,
+    List<double>? localLowerPenalty,
+    List<double>? localUpperPenalty,
+    List<double>? localRhsPenalty,
+  }) {
+    final p = pointer;
+    final nCol = Highs_getNumCol(p);
+    final nRow = Highs_getNumRow(p);
+    bool checkAxis(
+      double global,
+      String globalName,
+      List<double>? local,
+      String localName,
+      int dim,
+    ) {
+      checkPenalty(global, globalName);
+      if (local != null) {
+        checkLength(local.length, dim, localName);
+        checkPenaltyList(local, localName);
+      }
+      return dim > 0 &&
+          (local != null ? local.any((v) => v >= 0) : global >= 0);
+    }
+
+    final lowerOk = checkAxis(
+      globalLowerPenalty,
+      'globalLowerPenalty',
+      localLowerPenalty,
+      'localLowerPenalty',
+      nCol,
+    );
+    final upperOk = checkAxis(
+      globalUpperPenalty,
+      'globalUpperPenalty',
+      localUpperPenalty,
+      'localUpperPenalty',
+      nCol,
+    );
+    final rhsOk = checkAxis(
+      globalRhsPenalty,
+      'globalRhsPenalty',
+      localRhsPenalty,
+      'localRhsPenalty',
+      nRow,
+    );
+    if (!(lowerOk || upperOk || rhsOk)) {
+      throw ArgumentError('At least one penalty must be non-negative.');
+    }
+    using((arena) {
+      checkStatus(
+        Highs_feasibilityRelaxation(
+          p,
+          globalLowerPenalty,
+          globalUpperPenalty,
+          globalRhsPenalty,
+          copyDoubleList(arena, localLowerPenalty),
+          copyDoubleList(arena, localUpperPenalty),
+          copyDoubleList(arena, localRhsPenalty),
+        ),
+        'Highs_feasibilityRelaxation',
+      );
+    });
+  }
+
   /// The optimization status of the incumbent model.
   ModelStatus get modelStatus =>
       ModelStatus.fromValue(Highs_getModelStatus(pointer));
@@ -855,16 +1053,12 @@ class Solver implements ffi.Finalizable {
     final nCol = Highs_getNumCol(p);
     final nRow = Highs_getNumRow(p);
     return using((arena) {
-      final colPtr = nCol > 0 ? arena<HighsInt>(nCol) : ffi.nullptr;
-      final rowPtr = nRow > 0 ? arena<HighsInt>(nRow) : ffi.nullptr;
+      final colPtr = allocIntList(arena, nCol);
+      final rowPtr = allocIntList(arena, nRow);
       checkStatus(Highs_getBasis(p, colPtr, rowPtr), 'Highs_getBasis');
       return Basis(
-        colStatus: [
-          for (var i = 0; i < nCol; i++) BasisStatus.fromValue(colPtr[i]),
-        ],
-        rowStatus: [
-          for (var i = 0; i < nRow; i++) BasisStatus.fromValue(rowPtr[i]),
-        ],
+        colStatus: readEnumList(colPtr, nCol, BasisStatus.fromValue),
+        rowStatus: readEnumList(rowPtr, nRow, BasisStatus.fromValue),
       );
     });
   }
@@ -921,14 +1115,14 @@ class Solver implements ffi.Finalizable {
       checkFiniteList(rowDual, 'rowDual');
     }
     using((arena) {
-      final colPtr = colValue != null
-          ? copyDoubleList(arena, colValue)
-          : ffi.nullptr;
-      final rowDualPtr = rowDual != null
-          ? copyDoubleList(arena, rowDual)
-          : ffi.nullptr;
       checkStatus(
-        Highs_setSolution(p, colPtr, ffi.nullptr, ffi.nullptr, rowDualPtr),
+        Highs_setSolution(
+          p,
+          copyDoubleList(arena, colValue),
+          ffi.nullptr,
+          ffi.nullptr,
+          copyDoubleList(arena, rowDual),
+        ),
         'Highs_setSolution',
       );
     });

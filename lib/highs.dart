@@ -17,6 +17,7 @@ library;
 
 export 'src/basis.dart';
 export 'src/highs_bindings.g.dart';
+export 'src/iis.dart';
 export 'src/matrix.dart';
 export 'src/solution.dart';
 export 'src/solver.dart';
@@ -24,6 +25,8 @@ export 'src/util.dart'
     show
         BasisStatus,
         HighsException,
+        IisBoundStatus,
+        IisStatus,
         MatrixFormat,
         ModelStatus,
         ObjectiveSense,

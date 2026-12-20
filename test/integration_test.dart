@@ -2027,5 +2027,259 @@ void main() {
         });
       });
     });
+
+    group('infeasibility diagnosis', () {
+      test(
+        'call_highs_from_python infeasible LP IIS matches raw Highs_getIis',
+        () {
+          // 0 <= x, y <= 1, r0: x + y <= 0.5, r1: x + y >= 2.0.
+          void passConflictingLp(Solver s) {
+            s.passLp(
+              colCost: [1.0, 1.0],
+              colLower: [0.0, 0.0],
+              colUpper: [1.0, 1.0],
+              rowLower: [-double.infinity, 2.0],
+              rowUpper: [0.5, double.infinity],
+              a: Matrix.fromDense([
+                [1.0, 1.0],
+                [1.0, 1.0],
+              ]),
+            );
+          }
+
+          for (final strategy in [
+            kHighsIisStrategyFromLpRowPriority,
+            kHighsIisStrategyFromLpColPriority,
+          ]) {
+            final sWrap = _createSolver();
+            final sRaw = _createSolver();
+            passConflictingLp(sWrap);
+            passConflictingLp(sRaw);
+            sWrap.options.iisStrategy = strategy;
+            sRaw.options.iisStrategy = strategy;
+
+            expect(sWrap.run(), equals(ModelStatus.infeasible));
+            expect(sRaw.run(), equals(ModelStatus.infeasible));
+
+            final iis = sWrap.getIis();
+            expect(iis.colIndex, equals([0, 1]));
+            expect(iis.rowIndex, equals([0, 1]));
+            expect(
+              iis.colBound,
+              equals([IisBoundStatus.free, IisBoundStatus.free]),
+            );
+            expect(
+              iis.rowBound,
+              equals([IisBoundStatus.upper, IisBoundStatus.lower]),
+            );
+            expect(
+              iis.colStatus,
+              equals([IisStatus.inConflict, IisStatus.inConflict]),
+            );
+            expect(
+              iis.rowStatus,
+              equals([IisStatus.inConflict, IisStatus.inConflict]),
+            );
+
+            using((arena) {
+              final iisNumCol = arena<HighsInt>();
+              final iisNumRow = arena<HighsInt>();
+              final colIdx = arena<HighsInt>(2);
+              final rowIdx = arena<HighsInt>(2);
+              final colBnd = arena<HighsInt>(2);
+              final rowBnd = arena<HighsInt>(2);
+              final colSt = arena<HighsInt>(2);
+              final rowSt = arena<HighsInt>(2);
+              expect(
+                Highs_getIis(
+                  sRaw.pointer,
+                  iisNumCol,
+                  iisNumRow,
+                  colIdx,
+                  rowIdx,
+                  colBnd,
+                  rowBnd,
+                  colSt,
+                  rowSt,
+                ),
+                equals(kHighsStatusOk),
+              );
+              expect([
+                for (var i = 0; i < iisNumCol.value; i++) colIdx[i],
+              ], equals(iis.colIndex));
+              expect([
+                for (var i = 0; i < iisNumRow.value; i++) rowIdx[i],
+              ], equals(iis.rowIndex));
+              expect([
+                for (var i = 0; i < iisNumCol.value; i++)
+                  IisBoundStatus.fromValue(colBnd[i]),
+              ], equals(iis.colBound));
+              expect([
+                for (var i = 0; i < iisNumRow.value; i++)
+                  IisBoundStatus.fromValue(rowBnd[i]),
+              ], equals(iis.rowBound));
+              expect([
+                for (var i = 0; i < 2; i++) IisStatus.fromValue(colSt[i]),
+              ], equals(iis.colStatus));
+              expect([
+                for (var i = 0; i < 2; i++) IisStatus.fromValue(rowSt[i]),
+              ], equals(iis.rowStatus));
+            });
+          }
+        },
+      );
+
+      test('irreducible subset isolation and feasibilityRelaxation on LP', () {
+        // 0 <= x0, x1 <= 10; r0: x0 + x1 <= 100 (slack);
+        // r1: x0 + x1 >= 6, r2: x0 + x1 <= 2 (conflicting pair);
+        // r3: x0 - x1 <= 50 (slack).
+        final highs = _createSolver();
+        highs.options.iisStrategy = kHighsIisStrategyFromLpRowPriority;
+        highs.passLp(
+          colCost: [1.0, 2.0],
+          colLower: [0.0, 0.0],
+          colUpper: [10.0, 10.0],
+          rowLower: [-double.infinity, 6.0, -double.infinity, -double.infinity],
+          rowUpper: [100.0, double.infinity, 2.0, 50.0],
+          a: Matrix.fromDense([
+            [1.0, 1.0],
+            [1.0, 1.0],
+            [1.0, 1.0],
+            [1.0, -1.0],
+          ]),
+        );
+
+        expect(highs.run(), equals(ModelStatus.infeasible));
+
+        final iis = highs.getIis();
+        expect(iis.rowIndex, equals([1, 2]));
+        expect(
+          iis.rowBound,
+          equals([IisBoundStatus.lower, IisBoundStatus.upper]),
+        );
+        expect(
+          iis.rowStatus,
+          equals([
+            IisStatus.notInConflict,
+            IisStatus.inConflict,
+            IisStatus.inConflict,
+            IisStatus.notInConflict,
+          ]),
+        );
+
+        // Global RHS relaxation: gap between r1 (>= 6) and r2 (<= 2) is 4.0.
+        // With penalty 1.5 -> minimum weighted violation = 6.0.
+        highs.feasibilityRelaxation(globalRhsPenalty: 1.5);
+        expect(highs.numCol, equals(2));
+        expect(highs.numRow, equals(4));
+        expect(highs.modelStatus, equals(ModelStatus.infeasible));
+        expect(highs.objectiveValue, closeTo(6.0, _tol));
+        final rhsSol = highs.solution;
+        expect(rhsSol.colDual, isNull);
+        expect(rhsSol.rowDual, isNull);
+        expect(rhsSol.rowValue[0], lessThanOrEqualTo(100.0 + _tol));
+
+        // Weighted local RHS penalties: relax r1 at weight 3.0 vs r2 at
+        // weight 2.0 -> cheaper to violate r2 by 4.0 -> obj = 8.0,
+        // x0 + x1 = 6.0.
+        highs.feasibilityRelaxation(localRhsPenalty: [-1.0, 3.0, 2.0, -1.0]);
+        expect(highs.modelStatus, equals(ModelStatus.infeasible));
+        expect(highs.objectiveValue, closeTo(8.0, _tol));
+        final localRhsSol = highs.solution;
+        expect(localRhsSol.rowValue[1], closeTo(6.0, _tol));
+        expect(localRhsSol.rowValue[2], closeTo(6.0, _tol));
+
+        // Global bound relaxation on a bound-vs-row conflict:
+        // x0 in [0, 1], x1 in [0, 1], r0: x0 + x1 >= 5, r1: x0 + x1 <= 100.
+        final bnd = _createSolver();
+        bnd.passLp(
+          colCost: [1.0, 1.0],
+          colLower: [0.0, 0.0],
+          colUpper: [1.0, 1.0],
+          rowLower: [5.0, -double.infinity],
+          rowUpper: [double.infinity, 100.0],
+          a: Matrix.fromDense([
+            [1.0, 1.0],
+            [1.0, 1.0],
+          ]),
+        );
+        expect(bnd.run(), equals(ModelStatus.infeasible));
+        bnd.feasibilityRelaxation(globalUpperPenalty: 2.0);
+        expect(bnd.modelStatus, equals(ModelStatus.infeasible));
+        expect(bnd.objectiveValue, closeTo(6.0, _tol));
+        expect(bnd.solution.rowValue[0], closeTo(5.0, _tol));
+
+        // Weighted local upper penalties: x0 weight 1.0, x1 weight 4.0 ->
+        // relax x0 from 1.0 to 4.0 (violation 3.0), keep x1 = 1.0 -> obj = 3.0.
+        bnd.feasibilityRelaxation(localUpperPenalty: [1.0, 4.0]);
+        expect(bnd.objectiveValue, closeTo(3.0, _tol));
+        _expectVectorCloseTo(bnd.solution.colValue, [4.0, 1.0]);
+
+        // Original unrelaxed models remain infeasible on re-solve.
+        expect(highs.run(), equals(ModelStatus.infeasible));
+        expect(bnd.run(), equals(ModelStatus.infeasible));
+      });
+
+      test('infeasible MIP feasibilityRelaxation preserves integrality and '
+          'matches raw Highs_feasibilityRelaxation', () {
+        // Knapsack-style 0-1 MIP with integer-only infeasibility:
+        // x0, x1, x2 in {0, 1}, r0: 2*x0 + 2*x1 + 2*x2 == 3 (even LHS cannot
+        // equal odd RHS; LP relaxation is feasible, MIP is infeasible).
+        // Relaxing RHS with local weight 2.5 -> min violation 1.0 (sum = 2 or
+        // 4), weighted violation = 2.5.
+        void passInfeasibleMip(Solver s) {
+          s.passMip(
+            colCost: [5.0, 3.0, 4.0],
+            colLower: [0.0, 0.0, 0.0],
+            colUpper: [1.0, 1.0, 1.0],
+            rowLower: [3.0],
+            rowUpper: [3.0],
+            a: Matrix.fromDense([
+              [2.0, 2.0, 2.0],
+            ]),
+            integrality: List.filled(3, VariableType.integer),
+          );
+        }
+
+        final sWrap = _createSolver();
+        final sRaw = _createSolver();
+        passInfeasibleMip(sWrap);
+        passInfeasibleMip(sRaw);
+
+        expect(sWrap.run(), equals(ModelStatus.infeasible));
+        expect(sRaw.run(), equals(ModelStatus.infeasible));
+
+        sWrap.feasibilityRelaxation(localRhsPenalty: [2.5]);
+        expect(sWrap.modelStatus, equals(ModelStatus.infeasible));
+        expect(sWrap.objectiveValue, closeTo(2.5, 1e-4));
+        final wrapSol = sWrap.solution;
+        expect(wrapSol.colDual, isNull);
+        expect(wrapSol.rowDual, isNull);
+        _expectIntegral(wrapSol.colValue);
+        final wrapSum =
+            2.0 *
+            (wrapSol.colValue[0] + wrapSol.colValue[1] + wrapSol.colValue[2]);
+        expect((wrapSum - 3.0).abs(), closeTo(1.0, 1e-4));
+
+        using((arena) {
+          final localRhs = arena<ffi.Double>(1)..value = 2.5;
+          expect(
+            Highs_feasibilityRelaxation(
+              sRaw.pointer,
+              -1.0,
+              -1.0,
+              -1.0,
+              ffi.nullptr,
+              ffi.nullptr,
+              localRhs,
+            ),
+            equals(kHighsStatusOk),
+          );
+          expect(sRaw.modelStatus, equals(ModelStatus.infeasible));
+          expect(sRaw.objectiveValue, closeTo(sWrap.objectiveValue, 1e-4));
+          _expectIntegral(sRaw.solution.colValue);
+        });
+      });
+    });
   });
 }

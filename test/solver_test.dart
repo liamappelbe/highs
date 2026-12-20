@@ -203,6 +203,11 @@ void main() {
       expect(() => highs.deleteCols(const []), throwsStateError);
       expect(() => highs.deleteRows(const []), throwsStateError);
       expect(() => highs.run(), throwsStateError);
+      expect(() => highs.getIis(), throwsStateError);
+      expect(
+        () => highs.feasibilityRelaxation(globalRhsPenalty: 1.0),
+        throwsStateError,
+      );
       expect(() => highs.modelStatus, throwsStateError);
       expect(() => highs.objectiveValue, throwsStateError);
       expect(() => highs.solution, throwsStateError);
@@ -2498,6 +2503,509 @@ void main() {
           expect(() => write(unwritable), throwsA(isA<HighsException>()));
         }
       });
+    });
+
+    group('infeasibility diagnosis (IIS and feasibility relaxation)', () {
+      Solver createNonTrivialInfeasibleLp() {
+        // x0, x1 >= 0, x2 in [0, 10]
+        // r0: x0 + x1 >= 5
+        // r1: x0 + x1 <= 2   (conflicts with r0)
+        // r2: x2 <= 8        (unrelated)
+        final s = _createSolver(silent: true);
+        s.passLp(
+          colCost: [1.0, 1.0, 1.0],
+          colLower: [0.0, 0.0, 0.0],
+          colUpper: [double.infinity, double.infinity, 10.0],
+          rowLower: [5.0, -double.infinity, -double.infinity],
+          rowUpper: [double.infinity, 2.0, 8.0],
+          a: Matrix.fromDense([
+            [1.0, 1.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+          ]),
+        );
+        return s;
+      }
+
+      Solver createIntegerOnlyInfeasibleMip() {
+        // x0 in {0, 1}, 2*x0 == 1 (LP relaxation x0 = 0.5 is feasible, MIP is
+        // infeasible).
+        final mip = _createSolver(silent: true);
+        mip.passMip(
+          colCost: [1.0],
+          colLower: [0.0],
+          colUpper: [1.0],
+          rowLower: [1.0],
+          rowUpper: [1.0],
+          a: Matrix.fromDense([
+            [2.0],
+          ]),
+          integrality: [VariableType.integer],
+        );
+        return mip;
+      }
+
+      test('getIis detects trivial inconsistent column bounds under default '
+          'light strategy', () {
+        final highs = _createSolver(silent: true);
+        expect(highs.options.iisStrategy, equals(kHighsIisStrategyLight));
+
+        // x0 in [5, 2] (inconsistent), x1 in [0, 10].
+        highs.passLp(
+          colCost: [1.0, 1.0],
+          colLower: [5.0, 0.0],
+          colUpper: [2.0, 10.0],
+          rowLower: [0.0],
+          rowUpper: [10.0],
+          a: Matrix.fromDense([
+            [1.0, 1.0],
+          ]),
+        );
+
+        final iis = highs.getIis();
+        expect(iis.colIndex, equals([0]));
+        expect(iis.colBound, equals([IisBoundStatus.boxed]));
+        expect(iis.rowIndex, isEmpty);
+        expect(iis.rowBound, isEmpty);
+        expect(
+          iis.colStatus,
+          equals([IisStatus.inConflict, IisStatus.notInConflict]),
+        );
+        expect(iis.rowStatus, equals([IisStatus.notInConflict]));
+      });
+
+      test('getIis diagnoses non-trivial infeasible LP with row/col priority '
+          'before and after run', () {
+        // Default light strategy does not solve the LP and leaves entries as
+        // maybeInConflict.
+        final light = createNonTrivialInfeasibleLp();
+        final lightIis = light.getIis();
+        expect(lightIis.colIndex, isEmpty);
+        expect(lightIis.rowIndex, isEmpty);
+        expect(
+          lightIis.colStatus,
+          everyElement(equals(IisStatus.maybeInConflict)),
+        );
+        expect(
+          lightIis.rowStatus,
+          everyElement(equals(IisStatus.maybeInConflict)),
+        );
+
+        for (final strategy in [
+          kHighsIisStrategyFromLpRowPriority,
+          kHighsIisStrategyFromLpColPriority,
+        ]) {
+          for (final runFirst in [false, true]) {
+            final s = createNonTrivialInfeasibleLp();
+            s.options.iisStrategy = strategy;
+            if (runFirst) {
+              expect(s.run(), equals(ModelStatus.infeasible));
+            }
+
+            final iis = s.getIis();
+            // Columns x0, x1 appear in the conflicting rows r0, r1, so they
+            // are included in the IIS sub-LP with free bounds (their own
+            // bounds are not needed for the conflict).
+            expect(iis.colIndex, equals([0, 1]));
+            expect(
+              iis.colBound,
+              equals([IisBoundStatus.free, IisBoundStatus.free]),
+            );
+            expect(iis.rowIndex, equals([0, 1]));
+            expect(
+              iis.rowBound,
+              equals([IisBoundStatus.lower, IisBoundStatus.upper]),
+            );
+            expect(
+              iis.colStatus,
+              equals([
+                IisStatus.inConflict,
+                IisStatus.inConflict,
+                IisStatus.notInConflict,
+              ]),
+            );
+            expect(
+              iis.rowStatus,
+              equals([
+                IisStatus.inConflict,
+                IisStatus.inConflict,
+                IisStatus.notInConflict,
+              ]),
+            );
+          }
+        }
+
+        // Conflict involving both column bounds and a row bound:
+        // x0 >= 0, x1 >= 0, x2 in [0, 5], r0: x0 + x1 <= -1, r1: x2 <= 3.
+        final colRow = _createSolver(silent: true);
+        colRow.options.iisStrategy = kHighsIisStrategyFromLpRowPriority;
+        colRow.passLp(
+          colCost: [0.0, 0.0, 0.0],
+          colLower: [0.0, 0.0, 0.0],
+          colUpper: [double.infinity, double.infinity, 5.0],
+          rowLower: [-double.infinity, -double.infinity],
+          rowUpper: [-1.0, 3.0],
+          a: Matrix.fromDense([
+            [1.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+          ]),
+        );
+        final crIis = colRow.getIis();
+        expect(crIis.colIndex, equals([0, 1]));
+        expect(
+          crIis.colBound,
+          equals([IisBoundStatus.lower, IisBoundStatus.lower]),
+        );
+        expect(crIis.rowIndex, equals([0]));
+        expect(crIis.rowBound, equals([IisBoundStatus.upper]));
+        expect(
+          crIis.colStatus,
+          equals([
+            IisStatus.inConflict,
+            IisStatus.inConflict,
+            IisStatus.notInConflict,
+          ]),
+        );
+        expect(
+          crIis.rowStatus,
+          equals([IisStatus.inConflict, IisStatus.notInConflict]),
+        );
+      });
+
+      test('getIis handles feasible LP, unbounded LP, and empty 0x0 model', () {
+        // Feasible LP -> empty IIS with all notInConflict.
+        final feasible = _createSolver(silent: true);
+        feasible.options.iisStrategy = kHighsIisStrategyFromLpRowPriority;
+        feasible.passLp(
+          colCost: [1.0, 2.0],
+          colLower: [0.0, 0.0],
+          colUpper: [10.0, 10.0],
+          rowLower: [1.0],
+          rowUpper: [15.0],
+          a: Matrix.fromDense([
+            [1.0, 1.0],
+          ]),
+        );
+        final feasIis = feasible.getIis();
+        expect(feasIis.colIndex, isEmpty);
+        expect(feasIis.rowIndex, isEmpty);
+        expect(
+          feasIis.colStatus,
+          equals([IisStatus.notInConflict, IisStatus.notInConflict]),
+        );
+        expect(feasIis.rowStatus, equals([IisStatus.notInConflict]));
+
+        // Unbounded (but feasible) LP -> empty IIS with all notInConflict.
+        final unbounded = _createSolver(silent: true);
+        unbounded.options.iisStrategy = kHighsIisStrategyFromLpRowPriority;
+        unbounded.passLp(
+          colCost: [-1.0],
+          colLower: [0.0],
+          colUpper: [double.infinity],
+          rowLower: [0.0],
+          rowUpper: [double.infinity],
+          a: Matrix.fromDense([
+            [1.0],
+          ]),
+        );
+        expect(unbounded.run(), equals(ModelStatus.unbounded));
+        final unbIis = unbounded.getIis();
+        expect(unbIis.colIndex, isEmpty);
+        expect(unbIis.rowIndex, isEmpty);
+        expect(unbIis.colStatus, equals([IisStatus.notInConflict]));
+        expect(unbIis.rowStatus, equals([IisStatus.notInConflict]));
+
+        // Empty 0x0 model.
+        final empty = _createSolver(silent: true);
+        empty.options.iisStrategy = kHighsIisStrategyFromLpRowPriority;
+        final emptyIis = empty.getIis();
+        expect(emptyIis.colIndex, isEmpty);
+        expect(emptyIis.rowIndex, isEmpty);
+        expect(emptyIis.colBound, isEmpty);
+        expect(emptyIis.rowBound, isEmpty);
+        expect(emptyIis.colStatus, isEmpty);
+        expect(emptyIis.rowStatus, isEmpty);
+      });
+
+      test('getIis safely handles integer-only infeasible MIP', () {
+        final mip = createIntegerOnlyInfeasibleMip();
+        mip.options.iisStrategy = kHighsIisStrategyFromLpRowPriority;
+        expect(mip.run(), equals(ModelStatus.infeasible));
+
+        final iis = mip.getIis();
+        // HiGHS LP IIS validation (lpOk) finds the LP relaxation feasible and
+        // returns kHighsStatusWarning without populating col_status/row_status.
+        // The two-call guard avoids the upstream C API OOB read and surfaces
+        // null status lists.
+        expect(iis.colStatus, isNull);
+        expect(iis.rowStatus, isNull);
+      });
+
+      test('getIis filters dropped free rows when iisTimeLimit expires', () {
+        // Free row r2 ([-inf, +inf]) alongside conflicting rows r0, r1 with
+        // iisTimeLimit = 0.0: HiGHS may emit kIisBoundStatusDropped (-1) on
+        // kHighsStatusWarning before compaction; getIis() must filter it out
+        // cleanly without throwing ArgumentError.
+        final lp = _createSolver(silent: true);
+        lp.options.iisStrategy = kHighsIisStrategyFromLpRowPriority;
+        lp.options.iisTimeLimit = 0.0;
+        lp.passLp(
+          colCost: [1.0, 1.0],
+          colLower: [0.0, 0.0],
+          colUpper: [double.infinity, double.infinity],
+          rowLower: [5.0, -double.infinity, -double.infinity],
+          rowUpper: [double.infinity, 2.0, double.infinity],
+          a: Matrix.fromDense([
+            [1.0, 1.0],
+            [1.0, 1.0],
+            [1.0, 0.0],
+          ]),
+        );
+
+        final iis = lp.getIis();
+        expect(iis.rowIndex, isNot(contains(2)));
+        expect(iis.rowBound, everyElement(isA<IisBoundStatus>()));
+      });
+
+      test('feasibilityRelaxation relaxes global and local RHS/bound penalties '
+          'on LP', () {
+        // 1. Global RHS penalty:
+        // x0 >= 0, x1 >= 0, x2 in [0, 10]
+        // r0: x0 + x1 >= 5, r1: x0 + x1 <= 2, r2: x2 <= 8.
+        // Min RHS violation is 3.0; with globalRhsPenalty = 2.5 -> obj = 7.5.
+        final rhsLp = createNonTrivialInfeasibleLp();
+        expect(rhsLp.run(), equals(ModelStatus.infeasible));
+
+        rhsLp.feasibilityRelaxation(globalRhsPenalty: 2.5);
+        // Original model and modelStatus are restored.
+        expect(rhsLp.numCol, equals(3));
+        expect(rhsLp.numRow, equals(3));
+        expect(rhsLp.modelStatus, equals(ModelStatus.infeasible));
+        expect(rhsLp.objectiveValue, closeTo(7.5, 1e-6));
+        final rhsSol = rhsLp.solution;
+        expect(rhsSol.colDual, isNull);
+        expect(rhsSol.rowDual, isNull);
+        expect(rhsSol.rowValue[0], inInclusiveRange(2.0 - 1e-6, 5.0 + 1e-6));
+        expect(rhsSol.rowValue[1], closeTo(rhsSol.rowValue[0], 1e-6));
+        expect(rhsSol.rowValue[2], lessThanOrEqualTo(8.0 + 1e-6));
+
+        // Re-running still solves the original unrelaxed infeasible LP.
+        expect(rhsLp.run(), equals(ModelStatus.infeasible));
+
+        // 2. Local RHS penalty: forbid relaxing r0 (-1.0), penalize r1 by 4.0,
+        // forbid relaxing r2 (-1.0) -> must satisfy r0 (x0 + x1 >= 5) and
+        // violate r1 (<= 2) by 3.0 -> obj = 12.0, rowValue[0] == rowValue[1]
+        // == 5.
+        rhsLp.feasibilityRelaxation(
+          globalRhsPenalty: 100.0, // overridden by localRhsPenalty
+          localRhsPenalty: [-1.0, 4.0, -1.0],
+        );
+        expect(rhsLp.objectiveValue, closeTo(12.0, 1e-6));
+        final localRhsSol = rhsLp.solution;
+        expect(localRhsSol.rowValue[0], closeTo(5.0, 1e-6));
+        expect(localRhsSol.rowValue[1], closeTo(5.0, 1e-6));
+
+        // 3. Global & local column lower/upper bound penalties:
+        // x0 in [5, 10], x1 in [0, 2], r0: x0 + x1 <= 3.
+        // Min col bound relaxation: lower x0 from 5 to 3 (violation 2),
+        // or lower x1 from 0 to -2 (violation 2).
+        final bndLp = _createSolver(silent: true);
+        bndLp.passLp(
+          colCost: [1.0, 1.0],
+          colLower: [5.0, 0.0],
+          colUpper: [10.0, 2.0],
+          rowLower: [-double.infinity],
+          rowUpper: [3.0],
+          a: Matrix.fromDense([
+            [1.0, 1.0],
+          ]),
+        );
+        expect(bndLp.run(), equals(ModelStatus.infeasible));
+
+        // Relax only lower bounds globally with penalty 3.0 -> obj = 6.0.
+        bndLp.feasibilityRelaxation(globalLowerPenalty: 3.0);
+        expect(bndLp.modelStatus, equals(ModelStatus.infeasible));
+        expect(bndLp.objectiveValue, closeTo(6.0, 1e-6));
+        expect(bndLp.solution.rowValue[0], closeTo(3.0, 1e-6));
+
+        // Local lower penalty: only allow x0 lower bound to relax (1.5),
+        // forbid x1 lower bound (-1.0) -> x0 = 3, x1 = 0, obj = 3.0.
+        bndLp.feasibilityRelaxation(localLowerPenalty: [1.5, -1.0]);
+        expect(bndLp.objectiveValue, closeTo(3.0, 1e-6));
+        final localLowSol = bndLp.solution;
+        expect(localLowSol.colValue[0], closeTo(3.0, 1e-6));
+        expect(localLowSol.colValue[1], closeTo(0.0, 1e-6));
+
+        // Global and local upper bound penalties:
+        // x0 in [0, 1], x1 in [0, 1], r0: x0 + x1 >= 5.
+        // Must increase x0 + x1 by 3.0.
+        final ubLp = _createSolver(silent: true);
+        ubLp.passLp(
+          colCost: [1.0, 1.0],
+          colLower: [0.0, 0.0],
+          colUpper: [1.0, 1.0],
+          rowLower: [5.0],
+          rowUpper: [double.infinity],
+          a: Matrix.fromDense([
+            [1.0, 1.0],
+          ]),
+        );
+        ubLp.feasibilityRelaxation(globalUpperPenalty: 2.0);
+        expect(ubLp.objectiveValue, closeTo(6.0, 1e-6));
+        expect(ubLp.solution.rowValue[0], closeTo(5.0, 1e-6));
+
+        // Local upper penalty: penalize x0 by 5.0 and x1 by 1.0 -> relax x1
+        // to 4.0 (violation 3.0), keep x0 = 1.0, obj = 3.0.
+        ubLp.feasibilityRelaxation(localUpperPenalty: [5.0, 1.0]);
+        expect(ubLp.objectiveValue, closeTo(3.0, 1e-6));
+        final localUpSol = ubLp.solution;
+        expect(localUpSol.colValue[0], closeTo(1.0, 1e-6));
+        expect(localUpSol.colValue[1], closeTo(4.0, 1e-6));
+      });
+
+      test('feasibilityRelaxation preserves MIP integrality and returns 0 on '
+          'feasible LP', () {
+        // Infeasible MIP: x0 in {0, 1}, 2*x0 == 1.
+        // Relaxing RHS with penalty 3.0 must keep x0 integral (0 or 1),
+        // giving RHS violation 1.0 and objectiveValue 3.0.
+        final mip = createIntegerOnlyInfeasibleMip();
+        expect(mip.run(), equals(ModelStatus.infeasible));
+
+        mip.feasibilityRelaxation(globalRhsPenalty: 3.0);
+        expect(mip.modelStatus, equals(ModelStatus.infeasible));
+        expect(mip.objectiveValue, closeTo(3.0, 1e-4));
+        final mipSol = mip.solution;
+        expect(mipSol.colDual, isNull);
+        expect(mipSol.rowDual, isNull);
+        final x0 = mipSol.colValue[0];
+        expect((x0 - x0.round()).abs(), lessThan(1e-6));
+        expect(x0.round(), anyOf(equals(0), equals(1)));
+
+        // Already-feasible LP -> zero violation.
+        final feas = _createSolver(silent: true);
+        feas.passLp(
+          colCost: [1.0],
+          colLower: [0.0],
+          colUpper: [10.0],
+          rowLower: [2.0],
+          rowUpper: [5.0],
+          a: Matrix.fromDense([
+            [1.0],
+          ]),
+        );
+        expect(feas.run(), equals(ModelStatus.optimal));
+        feas.feasibilityRelaxation(globalRhsPenalty: 1.0);
+        expect(feas.modelStatus, equals(ModelStatus.optimal));
+        expect(feas.objectiveValue, closeTo(0.0, 1e-6));
+        expect(
+          feas.solution.colValue[0],
+          inInclusiveRange(2.0 - 1e-6, 5.0 + 1e-6),
+        );
+      });
+
+      test(
+        'feasibilityRelaxation validates penalties, lengths, and empty axes',
+        () {
+          final lp = createNonTrivialInfeasibleLp(); // 3 cols, 3 rows
+
+          // All penalties negative (default and explicit).
+          expect(() => lp.feasibilityRelaxation(), throwsArgumentError);
+          expect(
+            () => lp.feasibilityRelaxation(
+              globalLowerPenalty: -1.0,
+              globalUpperPenalty: -double.infinity,
+              globalRhsPenalty: -2.0,
+            ),
+            throwsArgumentError,
+          );
+          expect(
+            () => lp.feasibilityRelaxation(
+              globalRhsPenalty: 1.0,
+              localRhsPenalty: [-1.0, -1.0, -1.0],
+            ),
+            throwsArgumentError,
+          );
+
+          // NaN and +infinity global and local penalties (including when an
+          // earlier axis is already valid, verifying no short-circuiting).
+          for (final bad in [double.nan, double.infinity]) {
+            expect(
+              () => lp.feasibilityRelaxation(globalLowerPenalty: bad),
+              throwsArgumentError,
+            );
+            expect(
+              () => lp.feasibilityRelaxation(
+                globalLowerPenalty: 1.0,
+                globalUpperPenalty: bad,
+              ),
+              throwsArgumentError,
+            );
+            expect(
+              () => lp.feasibilityRelaxation(
+                globalLowerPenalty: 1.0,
+                globalRhsPenalty: bad,
+              ),
+              throwsArgumentError,
+            );
+            expect(
+              () =>
+                  lp.feasibilityRelaxation(localLowerPenalty: [1.0, bad, 0.0]),
+              throwsArgumentError,
+            );
+            expect(
+              () =>
+                  lp.feasibilityRelaxation(localUpperPenalty: [1.0, bad, 0.0]),
+              throwsArgumentError,
+            );
+            expect(
+              () => lp.feasibilityRelaxation(localRhsPenalty: [1.0, bad, 0.0]),
+              throwsArgumentError,
+            );
+          }
+
+          // Mismatched local penalty lengths.
+          expect(
+            () => lp.feasibilityRelaxation(localLowerPenalty: [1.0, 1.0]),
+            throwsArgumentError,
+          );
+          expect(
+            () => lp.feasibilityRelaxation(localUpperPenalty: [1.0]),
+            throwsArgumentError,
+          );
+          expect(
+            () =>
+                lp.feasibilityRelaxation(localRhsPenalty: [1.0, 1.0, 1.0, 1.0]),
+            throwsArgumentError,
+          );
+
+          // 0-row model with only RHS penalty -> no relaxable bound.
+          final noRows = _createSolver(silent: true);
+          noRows.addCol(cost: 1.0, lower: 0.0, upper: 1.0);
+          expect(
+            () => noRows.feasibilityRelaxation(globalRhsPenalty: 1.0),
+            throwsArgumentError,
+          );
+
+          // 0-col model with only column penalty -> no relaxable bound.
+          final noCols = _createSolver(silent: true);
+          noCols.addRow(lower: 1.0, upper: 2.0);
+          expect(
+            () => noCols.feasibilityRelaxation(globalLowerPenalty: 1.0),
+            throwsArgumentError,
+          );
+
+          // Empty 0x0 model -> no relaxable bound even with global penalties.
+          final empty = _createSolver(silent: true);
+          expect(
+            () => empty.feasibilityRelaxation(
+              globalLowerPenalty: 1.0,
+              globalUpperPenalty: 1.0,
+              globalRhsPenalty: 1.0,
+            ),
+            throwsArgumentError,
+          );
+        },
+      );
     });
   });
 }

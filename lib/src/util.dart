@@ -257,6 +257,48 @@ enum BasisStatus implements NativeEnum {
       _enumFromValue(values, value, 'BasisStatus');
 }
 
+/// Which bound(s) of a column or row participate in an irreducible
+/// inconsistent subsystem (IIS).
+///
+/// [free] indicates a column or row whose own bounds are not needed for the
+/// conflict (for example, a column that appears with nonzero coefficients in
+/// conflicting rows). [lower], [upper], and [boxed] indicate that the lower,
+/// upper, or both bounds participate in the conflict.
+enum IisBoundStatus implements NativeEnum {
+  free(kHighsIisBoundFree),
+  lower(kHighsIisBoundLower),
+  upper(kHighsIisBoundUpper),
+  boxed(kHighsIisBoundBoxed);
+
+  @override
+  final int value;
+
+  const IisBoundStatus(this.value);
+
+  static IisBoundStatus fromValue(int value) =>
+      _enumFromValue(values, value, 'IisBoundStatus');
+}
+
+/// Conflict classification for a column or row returned by IIS analysis.
+///
+/// [notInConflict] marks an element proven not to belong to the conflict,
+/// [maybeInConflict] marks an element whose conflict membership was not
+/// resolved (for example under the light IIS strategy or on a time limit), and
+/// [inConflict] marks an element belonging to the IIS.
+enum IisStatus implements NativeEnum {
+  notInConflict(kHighsIisStatusNotInConflict),
+  maybeInConflict(kHighsIisStatusMaybeInConflict),
+  inConflict(kHighsIisStatusInConflict);
+
+  @override
+  final int value;
+
+  const IisStatus(this.value);
+
+  static IisStatus fromValue(int value) =>
+      _enumFromValue(values, value, 'IisStatus');
+}
+
 /// Throws an [ArgumentError] if [actual] does not equal [expected].
 void checkLength(int actual, int expected, String name) {
   if (actual != expected) {
@@ -296,17 +338,52 @@ void checkFiniteList(List<double> list, String name) {
   }
 }
 
-/// Allocates and copies a [List<double>] to native `double` array memory using
-/// [allocator].
+/// Throws an [ArgumentError] if [value] is NaN or positive infinity.
+///
+/// Negative values (including `-double.infinity`) disable relaxation of the
+/// corresponding bound; finite non-negative values set the relaxation penalty.
+void checkPenalty(double value, String name) {
+  if (value.isNaN || value == double.infinity) {
+    throw ArgumentError.value(
+      value,
+      name,
+      'Penalty must not be NaN or positive infinity.',
+    );
+  }
+}
+
+/// Throws an [ArgumentError] if any element of [list] is NaN or positive
+/// infinity.
+void checkPenaltyList(List<double> list, String name) {
+  for (var i = 0; i < list.length; i++) {
+    checkPenalty(list[i], '$name[$i]');
+  }
+}
+
+/// Allocates and copies [list] to native `double` array memory using
+/// [allocator], returning `nullptr` when [list] is `null` or empty.
 ffi.Pointer<ffi.Double> copyDoubleList(
   ffi.Allocator allocator,
-  List<double> list,
+  List<double>? list,
 ) {
-  if (list.isEmpty) return ffi.nullptr;
+  if (list == null || list.isEmpty) return ffi.nullptr;
   final ptr = allocator<ffi.Double>(list.length);
   ptr.asTypedList(list.length).setAll(0, list);
   return ptr;
 }
+
+/// Allocates a native [HighsInt] array of length [count] using [allocator],
+/// returning `nullptr` when [count] is not positive.
+ffi.Pointer<HighsInt> allocIntList(ffi.Allocator allocator, int count) =>
+    count > 0 ? allocator<HighsInt>(count) : ffi.nullptr;
+
+/// Reads [count] native [HighsInt] values from [ptr] and decodes each via
+/// [fromValue].
+List<T> readEnumList<T extends NativeEnum>(
+  ffi.Pointer<HighsInt> ptr,
+  int count,
+  T Function(int) fromValue,
+) => [for (var i = 0; i < count; i++) fromValue(ptr[i])];
 
 /// Allocates and copies a [List<int>] to native [HighsInt] array memory using
 /// [allocator].

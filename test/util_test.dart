@@ -296,6 +296,31 @@ void main() {
         BasisStatus.fromValue,
       );
     });
+
+    test('IisBoundStatus round-trips and rejects invalid values', () {
+      expect(IisBoundStatus.values, hasLength(4));
+      expect(IisBoundStatus.free.value, equals(kHighsIisBoundFree));
+      expect(IisBoundStatus.boxed.value, equals(kHighsIisBoundBoxed));
+      _expectEnumRoundTrip(
+        IisBoundStatus.values,
+        (e) => e.value,
+        IisBoundStatus.fromValue,
+      );
+    });
+
+    test('IisStatus round-trips and rejects invalid values', () {
+      expect(IisStatus.values, hasLength(3));
+      expect(
+        IisStatus.notInConflict.value,
+        equals(kHighsIisStatusNotInConflict),
+      );
+      expect(IisStatus.inConflict.value, equals(kHighsIisStatusInConflict));
+      _expectEnumRoundTrip(
+        IisStatus.values,
+        (e) => e.value,
+        IisStatus.fromValue,
+      );
+    });
   });
 
   group('checkLength', () {
@@ -378,18 +403,59 @@ void main() {
         );
       }
     });
+
+    test(
+      'checkPenalty accepts finite and -infinity, rejects NaN and +infinity',
+      () {
+        expect(() => checkPenalty(-double.infinity, 'p'), returnsNormally);
+        expect(() => checkPenalty(-1.0, 'p'), returnsNormally);
+        expect(() => checkPenalty(0.0, 'p'), returnsNormally);
+        expect(() => checkPenalty(2.5, 'p'), returnsNormally);
+        for (final bad in [double.nan, double.infinity]) {
+          expect(
+            () => checkPenalty(bad, 'penalty'),
+            throwsA(
+              isA<ArgumentError>().having((e) => e.name, 'name', 'penalty'),
+            ),
+          );
+        }
+      },
+    );
+
+    test(
+      'checkPenaltyList accepts valid lists, rejects NaN or +infinity items',
+      () {
+        expect(
+          () => checkPenaltyList([-double.infinity, -1.0, 0.0, 3.0], 'pen'),
+          returnsNormally,
+        );
+        for (final bad in [double.nan, double.infinity]) {
+          expect(
+            () => checkPenaltyList([1.0, bad], 'pen'),
+            throwsA(
+              isA<ArgumentError>().having((e) => e.name, 'name', 'pen[1]'),
+            ),
+          );
+        }
+      },
+    );
   });
 
-  group('copyDoubleList, copyIntList, and copyEnumList', () {
-    test('return nullptr for empty lists', () {
+  group('copyDoubleList, copyIntList, copyEnumList, allocIntList, and '
+      'readEnumList', () {
+    test('return nullptr for null or empty inputs', () {
       using((arena) {
+        expect(copyDoubleList(arena, null), equals(ffi.nullptr));
         expect(copyDoubleList(arena, []), equals(ffi.nullptr));
         expect(copyIntList(arena, []), equals(ffi.nullptr));
         expect(copyEnumList(arena, const []), equals(ffi.nullptr));
+        expect(allocIntList(arena, 0), equals(ffi.nullptr));
+        expect(allocIntList(arena, -1), equals(ffi.nullptr));
+        expect(readEnumList(ffi.nullptr, 0, BasisStatus.fromValue), isEmpty);
       });
     });
 
-    test('allocate and copy values accurately', () {
+    test('allocate, copy, and read values accurately', () {
       using((arena) {
         final doublePtr = copyDoubleList(arena, [1.5, -2.5, 0.0, 3.25]);
         expect(doublePtr, isNot(equals(ffi.nullptr)));
@@ -405,15 +471,29 @@ void main() {
         expect(intPtr[2], equals(0));
         expect(intPtr[3], equals(30));
 
-        final enumPtr = copyEnumList(arena, const [
+        const statuses = [
           BasisStatus.lower,
           BasisStatus.basic,
           BasisStatus.nonbasic,
-        ]);
+        ];
+        final enumPtr = copyEnumList(arena, statuses);
         expect(enumPtr, isNot(equals(ffi.nullptr)));
         expect(enumPtr[0], equals(BasisStatus.lower.value));
         expect(enumPtr[1], equals(BasisStatus.basic.value));
         expect(enumPtr[2], equals(BasisStatus.nonbasic.value));
+        expect(
+          readEnumList(enumPtr, statuses.length, BasisStatus.fromValue),
+          equals(statuses),
+        );
+
+        final allocPtr = allocIntList(arena, 2);
+        expect(allocPtr, isNot(equals(ffi.nullptr)));
+        allocPtr[0] = IisStatus.notInConflict.value;
+        allocPtr[1] = IisStatus.inConflict.value;
+        expect(
+          readEnumList(allocPtr, 2, IisStatus.fromValue),
+          equals([IisStatus.notInConflict, IisStatus.inConflict]),
+        );
       });
     });
 
