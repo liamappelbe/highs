@@ -127,6 +127,14 @@ void main() {
       expect(() => highs.passHessian(emptyMatrix), throwsStateError);
       expect(() => highs.clearHessian(), throwsStateError);
       expect(
+        () => highs.addLinearObjective(
+          LinearObjective(weight: 1.0, coefficients: const []),
+        ),
+        throwsStateError,
+      );
+      expect(() => highs.passLinearObjectives(const []), throwsStateError);
+      expect(() => highs.clearLinearObjectives(), throwsStateError);
+      expect(
         () => highs.passLp(
           colCost: const [],
           colLower: const [],
@@ -3381,6 +3389,390 @@ void main() {
 
         highs.options.advanced.solveRelaxation = true;
         _expectOptimal(highs, -6.25, [1.5, 2.5]);
+      });
+    });
+
+    group('multi-objective optimization', () {
+      Solver createTwoVarLp() {
+        final highs = _createSolver(silent: true);
+        highs.passLp(
+          colCost: const [0.0, 0.0],
+          colLower: const [0.0, 0.0],
+          colUpper: const [10.0, 10.0],
+          rowLower: const [4.0, -double.infinity],
+          rowUpper: const [double.infinity, 10.0],
+          a: Matrix.fromDense([
+            [1.0, 1.0],
+            [1.0, 1.0],
+          ]),
+        );
+        return highs;
+      }
+
+      test('blended LP via addLinearObjective and passLinearObjectives', () {
+        // Blended sum: 2*(x0 + 2*x1 + 3) + (-1)*(x0 + 1) = x0 + 4*x1 + 5.
+        // Duplicate priorities are permitted in blended mode.
+        final obj1 = LinearObjective(
+          weight: 2.0,
+          offset: 3.0,
+          coefficients: const [1.0, 2.0],
+          priority: 5,
+        );
+        final obj2 = LinearObjective(
+          weight: -1.0,
+          offset: 1.0,
+          coefficients: const [1.0, 0.0],
+          priority: 5,
+        );
+
+        final viaAdd = createTwoVarLp();
+        expect(viaAdd.options.blendMultiObjectives, isTrue);
+        viaAdd.addLinearObjective(obj1);
+        viaAdd.addLinearObjective(obj2);
+        _expectOptimal(viaAdd, 9.0, [4.0, 0.0]);
+        final addSol = viaAdd.solution;
+        expect(addSol.colDual, isNotNull);
+        expect(addSol.rowDual, isNotNull);
+        expect(addSol.rowValue, hasLength(2));
+        expect(addSol.rowValue[0], closeTo(4.0, 1e-6));
+
+        // passLinearObjectives replaces any previously added objectives.
+        final viaPass = createTwoVarLp();
+        viaPass.addLinearObjective(
+          LinearObjective(weight: 1.0, coefficients: const [100.0, 1.0]),
+        );
+        viaPass.passLinearObjectives([obj1, obj2]);
+        _expectOptimal(viaPass, 9.0, [4.0, 0.0]);
+        expect(viaPass.solution.colDual, isNotNull);
+        expect(viaPass.solution.rowDual, isNotNull);
+      });
+
+      Solution expectLexOptimal(Solver highs, List<double> expectedColValue) {
+        expect(highs.run(), equals(ModelStatus.optimal));
+        expect(highs.objectiveValue, equals(0.0));
+        final sol = highs.solution;
+        expect(sol.colValue, hasLength(expectedColValue.length));
+        for (var i = 0; i < expectedColValue.length; i++) {
+          expect(sol.colValue[i], closeTo(expectedColValue[i], 1e-6));
+        }
+        expect(sol.rowValue, hasLength(highs.numRow));
+        expect(sol.colDual, isNull);
+        expect(sol.rowDual, isNull);
+        return sol;
+      }
+
+      test(
+        'lexicographic LP respects priorities, tolerances, and 0-row models',
+        () {
+          // Stage 1 (priority 10, passed second): min x0 + x1 -> z1* = 4.
+          // Stage 2 (priority -5, negative): max x0 (weight 0.0 maximizes!).
+          // With absTolerance = 2.0, x0 + x1 <= 6 -> x0 = 6, x1 = 0.
+          final absLp = createTwoVarLp();
+          absLp.options.blendMultiObjectives = false;
+          absLp.passLinearObjectives([
+            LinearObjective(
+              weight: 0.0,
+              coefficients: const [1.0, 0.0],
+              priority: -5,
+            ),
+            LinearObjective(
+              weight: 1.0,
+              coefficients: const [1.0, 1.0],
+              absTolerance: 2.0,
+              priority: 10,
+            ),
+          ]);
+          final absSol = expectLexOptimal(absLp, [6.0, 0.0]);
+          expect(absSol.rowValue[0], closeTo(6.0, 1e-6));
+          expect(absSol.rowValue[1], closeTo(6.0, 1e-6));
+
+          // relTolerance = 0.25 on z1* = 4 allows degradation 1.0 -> x0 = 5.
+          // Also verifies tighter tolerance wins when both abs and rel >= 0.
+          final relLp = createTwoVarLp();
+          relLp.options.blendMultiObjectives = false;
+          relLp.passLinearObjectives([
+            LinearObjective(
+              weight: 1.0,
+              coefficients: const [1.0, 1.0],
+              absTolerance: 2.0,
+              relTolerance: 0.25,
+              priority: 2,
+            ),
+            LinearObjective(
+              weight: -1.0,
+              coefficients: const [1.0, 0.0],
+              priority: 1,
+            ),
+          ]);
+          expectLexOptimal(relLp, [5.0, 0.0]);
+
+          // 0-row 2-objective lexicographic model returns an empty rowValue.
+          final zeroRow = _createSolver(silent: true);
+          zeroRow.options.blendMultiObjectives = false;
+          zeroRow.passLp(
+            colCost: const [0.0, 0.0],
+            colLower: const [0.0, 0.0],
+            colUpper: const [5.0, 5.0],
+            rowLower: const [],
+            rowUpper: const [],
+            a: Matrix.zeros(0, 2),
+          );
+          zeroRow.passLinearObjectives([
+            LinearObjective(
+              weight: 1.0,
+              coefficients: const [1.0, 1.0],
+              absTolerance: 1.0,
+              priority: 2,
+            ),
+            LinearObjective(
+              weight: -1.0,
+              coefficients: const [1.0, 0.0],
+              priority: 1,
+            ),
+          ]);
+          final zeroSol = expectLexOptimal(zeroRow, [1.0, 0.0]);
+          expect(zeroSol.rowValue, isEmpty);
+        },
+      );
+
+      test('lexicographic MIP with binary variables', () {
+        final highs = _createSolver(silent: true);
+        highs.options.blendMultiObjectives = false;
+        highs.passMip(
+          colCost: const [0.0, 0.0, 0.0],
+          colLower: const [0.0, 0.0, 0.0],
+          colUpper: const [1.0, 1.0, 1.0],
+          rowLower: const [-double.infinity],
+          rowUpper: const [2.0],
+          a: Matrix.fromDense([
+            [1.0, 1.0, 1.0],
+          ]),
+          integrality: const [
+            VariableType.integer,
+            VariableType.integer,
+            VariableType.integer,
+          ],
+        );
+        // Priority 2: maximize x0 + x1 + x2 -> 2.
+        // Priority 1: minimize 10*x0 + 2*x1 + 5*x2 -> x1 = x2 = 1, x0 = 0.
+        highs.addLinearObjective(
+          LinearObjective(
+            weight: -1.0,
+            coefficients: const [1.0, 1.0, 1.0],
+            absTolerance: 0.0,
+            priority: 2,
+          ),
+        );
+        highs.addLinearObjective(
+          LinearObjective(
+            weight: 1.0,
+            coefficients: const [10.0, 2.0, 5.0],
+            priority: 1,
+          ),
+        );
+        final sol = expectLexOptimal(highs, [0.0, 1.0, 1.0]);
+        expect(sol.rowValue[0], closeTo(2.0, 1e-6));
+      });
+
+      test('clearLinearObjectives and passLinearObjectives([]) behavior', () {
+        final highs = createTwoVarLp();
+        // No-op when no multi-objectives are set.
+        highs.clearLinearObjectives();
+
+        // passLinearObjectives([]) clears previously set objectives.
+        highs.addLinearObjective(
+          LinearObjective(weight: 1.0, coefficients: const [1.0, 5.0]),
+        );
+        highs.passLinearObjectives(const []);
+        highs.changeColsCost(cols: const [0, 1], cost: const [5.0, 1.0]);
+        _expectOptimal(highs, 4.0, [0.0, 4.0]);
+
+        // clearLinearObjectives after a lexicographic solve preserves the
+        // cached solution.
+        highs.options.blendMultiObjectives = false;
+        highs.passLinearObjectives([
+          LinearObjective(
+            weight: 1.0,
+            coefficients: const [1.0, 1.0],
+            absTolerance: 1.0,
+            priority: 2,
+          ),
+          LinearObjective(
+            weight: -1.0,
+            coefficients: const [1.0, 0.0],
+            priority: 1,
+          ),
+        ]);
+        expectLexOptimal(highs, [5.0, 0.0]);
+        highs.clearLinearObjectives();
+        final cached = highs.solution;
+        expect(cached.colValue[0], closeTo(5.0, 1e-6));
+        expect(cached.colValue[1], closeTo(0.0, 1e-6));
+        expect(cached.rowValue, hasLength(highs.numRow));
+
+        // Re-solving single-objective LP afterward restores duals.
+        highs.objectiveSense = ObjectiveSense.minimize;
+        highs.objectiveOffset = 0.0;
+        highs.changeColsCost(cols: const [0, 1], cost: const [1.0, 3.0]);
+        _expectOptimal(highs, 4.0, [4.0, 0.0]);
+        expect(highs.solution.colDual, isNotNull);
+      });
+
+      test('3-objective lexicographic LP solve', () {
+        final highs = createTwoVarLp();
+        highs.options.blendMultiObjectives = false;
+        highs.passLinearObjectives([
+          LinearObjective(
+            weight: 1.0,
+            coefficients: const [1.0, 1.0],
+            absTolerance: 2.0,
+            priority: 3,
+          ),
+          LinearObjective(
+            weight: -1.0,
+            coefficients: const [1.0, 0.0],
+            absTolerance: 1.0,
+            priority: 2,
+          ),
+          LinearObjective(
+            weight: 1.0,
+            coefficients: const [0.0, 1.0],
+            priority: 1,
+          ),
+        ]);
+        final sol = expectLexOptimal(highs, [6.0, 0.0]);
+        expect(sol.rowValue[0], closeTo(6.0, 1e-6));
+        expect(sol.rowValue[1], closeTo(6.0, 1e-6));
+      });
+
+      test('validates dimensions, lexicographic priorities, and QP errors', () {
+        final highs = createTwoVarLp();
+
+        // Coefficient length mismatch.
+        expect(
+          () => highs.addLinearObjective(
+            LinearObjective(weight: 1.0, coefficients: const [1.0]),
+          ),
+          throwsA(
+            isA<ArgumentError>().having(
+              (e) => e.name,
+              'name',
+              'objective.coefficients',
+            ),
+          ),
+        );
+        expect(
+          () => highs.passLinearObjectives([
+            LinearObjective(weight: 1.0, coefficients: const [1.0, 2.0]),
+            LinearObjective(weight: 1.0, coefficients: const [1.0, 2.0, 3.0]),
+          ]),
+          throwsA(
+            isA<ArgumentError>().having(
+              (e) => e.name,
+              'name',
+              'objectives[1].coefficients',
+            ),
+          ),
+        );
+
+        // Duplicate priorities in lexicographic mode:
+        // passLinearObjectives rejects upfront without clobbering existing
+        // objectives.
+        highs.options.blendMultiObjectives = false;
+        highs.passLinearObjectives([
+          LinearObjective(
+            weight: 1.0,
+            coefficients: const [1.0, 1.0],
+            absTolerance: 0.0,
+            priority: 2,
+          ),
+          LinearObjective(
+            weight: -1.0,
+            coefficients: const [1.0, 0.0],
+            priority: 1,
+          ),
+        ]);
+        expect(
+          () => highs.passLinearObjectives([
+            LinearObjective(
+              weight: 1.0,
+              coefficients: const [1.0, 0.0],
+              priority: 7,
+            ),
+            LinearObjective(
+              weight: 1.0,
+              coefficients: const [0.0, 1.0],
+              priority: 7,
+            ),
+          ]),
+          throwsA(
+            isA<ArgumentError>().having(
+              (e) => e.name,
+              'name',
+              'objectives[1].priority',
+            ),
+          ),
+        );
+        // Existing objectives remain intact and solve properly.
+        expectLexOptimal(highs, [4.0, 0.0]);
+
+        // addLinearObjective with duplicate priority in lexicographic mode
+        // fails via HiGHS.
+        expect(
+          () => highs.addLinearObjective(
+            LinearObjective(
+              weight: 1.0,
+              coefficients: const [0.0, 1.0],
+              priority: 2,
+            ),
+          ),
+          throwsA(isA<HighsException>()),
+        );
+
+        // Duplicate priorities added while blended fail on run() once switched
+        // to lexicographic mode.
+        final toggled = createTwoVarLp();
+        toggled.passLinearObjectives([
+          LinearObjective(
+            weight: 1.0,
+            coefficients: const [1.0, 0.0],
+            priority: 3,
+          ),
+          LinearObjective(
+            weight: 1.0,
+            coefficients: const [0.0, 1.0],
+            priority: 3,
+          ),
+        ]);
+        toggled.options.blendMultiObjectives = false;
+        expect(() => toggled.run(), throwsA(isA<HighsException>()));
+
+        // Multi-objectives are rejected on models with a quadratic Hessian,
+        // and passLinearObjectives resets native/Dart objective state on error.
+        final qp = createTwoVarLp();
+        qp.passHessian(
+          Matrix.fromDense([
+            [2.0, 0.0],
+            [0.0, 2.0],
+          ]),
+        );
+        expect(
+          () => qp.addLinearObjective(
+            LinearObjective(weight: 1.0, coefficients: const [1.0, 1.0]),
+          ),
+          throwsA(isA<HighsException>()),
+        );
+        expect(
+          () => qp.passLinearObjectives([
+            LinearObjective(weight: 1.0, coefficients: const [1.0, 1.0]),
+          ]),
+          throwsA(isA<HighsException>()),
+        );
+        // Clearing Hessian and solving uses the single LP objective cleanly.
+        qp.clearHessian();
+        qp.changeColsCost(cols: const [0, 1], cost: const [3.0, 1.0]);
+        _expectOptimal(qp, 4.0, [0.0, 4.0]);
+        expect(qp.solution.colDual, isNotNull);
       });
     });
   });

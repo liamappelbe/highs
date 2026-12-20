@@ -20,6 +20,7 @@ import 'package:ffi/ffi.dart';
 import 'basis.dart';
 import 'highs_bindings.g.dart';
 import 'iis.dart';
+import 'linear_objective.dart';
 import 'matrix.dart';
 import 'solution.dart';
 import 'util.dart';
@@ -377,6 +378,146 @@ class Solver implements ffi.Finalizable {
         ffi.nullptr,
       ),
       'Highs_passHessian',
+    );
+  }
+
+  /// Appends a [LinearObjective] to the incumbent model for multi-objective
+  /// optimization.
+  ///
+  /// See [LinearObjective] for details on blended vs. lexicographic mode
+  /// (`options.blendMultiObjectives`), weights, priorities, and tolerances
+  /// (note that leaving both `absTolerance` and `relTolerance` negative
+  /// disables constraining an objective in lower-priority lexicographic
+  /// stages).
+  ///
+  /// After a lexicographic solve with more than one objective, [objectiveValue]
+  /// is `0.0` (evaluate each objective from `solution.colValue`) and duals and
+  /// basis are unavailable (`solution.colDual == null`,
+  /// `solution.rowDual == null`).
+  ///
+  /// Throws an [ArgumentError] if `objective.coefficients.length != numCol`, or
+  /// a [HighsException] if HiGHS rejects the objective (for example, if the
+  /// model has a quadratic Hessian or a duplicate priority in lexicographic
+  /// mode).
+  void addLinearObjective(LinearObjective objective) {
+    final p = pointer;
+    checkLength(
+      objective.coefficients.length,
+      Highs_getNumCol(p),
+      'objective.coefficients',
+    );
+    using((arena) {
+      checkStatus(
+        Highs_addLinearObjective(
+          p,
+          objective.weight,
+          objective.offset,
+          copyDoubleList(arena, objective.coefficients),
+          objective.absTolerance,
+          objective.relTolerance,
+          objective.priority,
+        ),
+        'Highs_addLinearObjective',
+      );
+    });
+  }
+
+  /// Replaces all multi-objective [LinearObjective] functions on the incumbent
+  /// model with [objectives].
+  ///
+  /// Passing an empty list is equivalent to calling [clearLinearObjectives].
+  /// See [LinearObjective] and [addLinearObjective] for details on blended vs.
+  /// lexicographic mode (`options.blendMultiObjectives`), weights, priorities,
+  /// tolerances, and post-solve behavior.
+  ///
+  /// Validates all objective lengths and (when `options.blendMultiObjectives`
+  /// is `false`) distinct priorities before modifying native state. Throws a
+  /// [RangeError] if `objectives.length` or `objectives.length * numCol`
+  /// exceeds 32-bit `HighsInt`, an [ArgumentError] on coefficient length
+  /// mismatch or duplicate lexicographic priorities, or a [HighsException] if
+  /// HiGHS rejects the call (for example, if the model has a quadratic
+  /// Hessian).
+  void passLinearObjectives(List<LinearObjective> objectives) {
+    final p = pointer;
+    if (objectives.isEmpty) {
+      clearLinearObjectives();
+      return;
+    }
+    final nCol = Highs_getNumCol(p);
+    final count = objectives.length;
+    checkInt32(count, 'objectives.length');
+    final totalCoeffs = count * nCol;
+    checkInt32(totalCoeffs, 'objectives.length * numCol');
+    for (var i = 0; i < count; i++) {
+      checkLength(
+        objectives[i].coefficients.length,
+        nCol,
+        'objectives[$i].coefficients',
+      );
+    }
+    if (count > 1 && !options.blendMultiObjectives) {
+      final seenPriorities = <int>{};
+      for (var i = 0; i < count; i++) {
+        final priority = objectives[i].priority;
+        if (!seenPriorities.add(priority)) {
+          throw ArgumentError.value(
+            priority,
+            'objectives[$i].priority',
+            'Duplicate priority $priority in lexicographic mode.',
+          );
+        }
+      }
+    }
+    using((arena) {
+      final weightsPtr = allocDoubleList(arena, count);
+      final offsetsPtr = allocDoubleList(arena, count);
+      final coeffsPtr = allocDoubleList(arena, totalCoeffs);
+      final coeffsView = totalCoeffs > 0
+          ? coeffsPtr.asTypedList(totalCoeffs)
+          : null;
+      final absTolPtr = allocDoubleList(arena, count);
+      final relTolPtr = allocDoubleList(arena, count);
+      final prioritiesPtr = allocIntList(arena, count);
+
+      for (var i = 0; i < count; i++) {
+        final obj = objectives[i];
+        weightsPtr[i] = obj.weight;
+        offsetsPtr[i] = obj.offset;
+        if (coeffsView != null) {
+          coeffsView.setAll(i * nCol, obj.coefficients);
+        }
+        absTolPtr[i] = obj.absTolerance;
+        relTolPtr[i] = obj.relTolerance;
+        prioritiesPtr[i] = obj.priority;
+      }
+
+      final status = Highs_passLinearObjectives(
+        p,
+        count,
+        weightsPtr,
+        offsetsPtr,
+        coeffsPtr,
+        absTolPtr,
+        relTolPtr,
+        prioritiesPtr,
+      );
+      if (status != kHighsStatusOk && status != kHighsStatusWarning) {
+        Highs_clearLinearObjectives(p);
+        checkStatus(status, 'Highs_passLinearObjectives');
+      }
+    });
+  }
+
+  /// Clears all multi-objective [LinearObjective] functions on the incumbent
+  /// model.
+  ///
+  /// This does not restore the model's original `colCost`, [objectiveOffset],
+  /// or [objectiveSense] (which may have been overwritten by a prior
+  /// multi-objective solve) and does not invalidate any cached [solution].
+  void clearLinearObjectives() {
+    checkStatus(
+      Highs_clearLinearObjectives(pointer),
+      'Highs_clearLinearObjectives',
     );
   }
 
@@ -1088,6 +1229,9 @@ class Solver implements ffi.Finalizable {
       ModelStatus.fromValue(Highs_getModelStatus(pointer));
 
   /// The objective value of the incumbent solution.
+  ///
+  /// Returns `0.0` after a lexicographic multi-objective solve with more than
+  /// one objective; evaluate individual objectives from `solution.colValue`.
   double get objectiveValue => Highs_getObjectiveValue(pointer);
 
   /// Returns a snapshot copy of the primal and (when available) dual solution
@@ -1102,15 +1246,13 @@ class Solver implements ffi.Finalizable {
     final nCol = Highs_getNumCol(p);
     final nRow = Highs_getNumRow(p);
     return using((arena) {
-      ffi.Pointer<ffi.Double> alloc(int n) =>
-          n > 0 ? arena<ffi.Double>(n) : ffi.nullptr;
       Float64List copy(ffi.Pointer<ffi.Double> ptr, int n) =>
           n > 0 ? Float64List.fromList(ptr.asTypedList(n)) : Float64List(0);
 
-      final colValuePtr = alloc(nCol);
-      final colDualPtr = hasDual ? alloc(nCol) : ffi.nullptr;
-      final rowValuePtr = alloc(nRow);
-      final rowDualPtr = hasDual ? alloc(nRow) : ffi.nullptr;
+      final colValuePtr = allocDoubleList(arena, nCol);
+      final colDualPtr = hasDual ? allocDoubleList(arena, nCol) : ffi.nullptr;
+      final rowValuePtr = allocDoubleList(arena, nRow);
+      final rowDualPtr = hasDual ? allocDoubleList(arena, nRow) : ffi.nullptr;
       checkStatus(
         Highs_getSolution(p, colValuePtr, colDualPtr, rowValuePtr, rowDualPtr),
         'Highs_getSolution',
@@ -1252,8 +1394,9 @@ class Solver implements ffi.Finalizable {
   ///
   /// Throws an [ArgumentError] if [path] is empty or contains an embedded NUL
   /// character, or a [HighsException] if reading fails.
-  void readModel(String path) =>
-      _withPath(path, Highs_readModel, 'Highs_readModel');
+  void readModel(String path) {
+    _withPath(path, Highs_readModel, 'Highs_readModel');
+  }
 
   /// Writes the incumbent model to [path] (such as `.mps` or `.lp` format).
   ///

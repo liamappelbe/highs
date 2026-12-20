@@ -450,12 +450,14 @@ void main() {
     );
   });
 
-  group('copyDoubleList, copyIntList, copyEnumList, allocIntList, and '
-      'readEnumList', () {
+  group('copyDoubleList, allocDoubleList, copyIntList, copyEnumList, '
+      'allocIntList, and readEnumList', () {
     test('return nullptr for null or empty inputs', () {
       using((arena) {
         expect(copyDoubleList(arena, null), equals(ffi.nullptr));
         expect(copyDoubleList(arena, []), equals(ffi.nullptr));
+        expect(allocDoubleList(arena, 0), equals(ffi.nullptr));
+        expect(allocDoubleList(arena, -1), equals(ffi.nullptr));
         expect(copyIntList(arena, []), equals(ffi.nullptr));
         expect(copyEnumList(arena, null), equals(ffi.nullptr));
         expect(copyEnumList(arena, const []), equals(ffi.nullptr));
@@ -473,6 +475,12 @@ void main() {
         expect(doublePtr[1], equals(-2.5));
         expect(doublePtr[2], equals(0.0));
         expect(doublePtr[3], equals(3.25));
+
+        final allocDoublePtr = allocDoubleList(arena, 2);
+        expect(allocDoublePtr, isNot(equals(ffi.nullptr)));
+        allocDoublePtr[0] = -4.25;
+        allocDoublePtr[1] = 7.5;
+        expect(allocDoublePtr.asTypedList(2), equals([-4.25, 7.5]));
 
         final intPtr = copyIntList(arena, [10, -20, 0, 30]);
         expect(intPtr, isNot(equals(ffi.nullptr)));

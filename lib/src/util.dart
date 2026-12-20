@@ -356,14 +356,15 @@ void checkFiniteList(List<double> list, String name) {
 
 /// Throws an [ArgumentError] if [value] is NaN or positive infinity.
 ///
-/// Negative values (including `-double.infinity`) disable relaxation of the
-/// corresponding bound; finite non-negative values set the relaxation penalty.
+/// Negative values (including `-double.infinity`) disable the corresponding
+/// feature (such as a relaxation penalty or lexicographic tolerance); finite
+/// non-negative values set the active value.
 void checkPenalty(double value, String name) {
   if (value.isNaN || value == double.infinity) {
     throw ArgumentError.value(
       value,
       name,
-      'Penalty must not be NaN or positive infinity.',
+      'Value must not be NaN or positive infinity.',
     );
   }
 }
@@ -387,6 +388,11 @@ ffi.Pointer<ffi.Double> copyDoubleList(
   ptr.asTypedList(list.length).setAll(0, list);
   return ptr;
 }
+
+/// Allocates a native `double` array of length [count] using [allocator],
+/// returning `nullptr` when [count] is not positive.
+ffi.Pointer<ffi.Double> allocDoubleList(ffi.Allocator allocator, int count) =>
+    count > 0 ? allocator<ffi.Double>(count) : ffi.nullptr;
 
 /// Allocates a native [HighsInt] array of length [count] using [allocator],
 /// returning `nullptr` when [count] is not positive.

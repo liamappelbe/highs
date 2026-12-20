@@ -2709,5 +2709,480 @@ void main() {
         }
       });
     });
+
+    group('multi-objective optimization', () {
+      double dot(List<double> a, List<double> b) {
+        var sum = 0.0;
+        for (var i = 0; i < a.length; i++) {
+          sum += a[i] * b[i];
+        }
+        return sum;
+      }
+
+      group('upstream multiple_objective.py 2-var LP', () {
+        Solver createMultipleObjectiveLp() {
+          // x0, x1 >= 0; 3*x0 + x1 <= 18; x0 + x1 <= 8; x0 + 2*x1 <= 14.
+          final highs = _createSolver();
+          highs.passLp(
+            colCost: const [0.0, 0.0],
+            colLower: const [0.0, 0.0],
+            colUpper: const [double.infinity, double.infinity],
+            rowLower: const [
+              -double.infinity,
+              -double.infinity,
+              -double.infinity,
+            ],
+            rowUpper: const [18.0, 8.0, 14.0],
+            a: Matrix.fromDense(const [
+              [3.0, 1.0],
+              [1.0, 1.0],
+              [1.0, 2.0],
+            ]),
+          );
+          return highs;
+        }
+
+        test('Case 1: blended mode', () {
+          final highs = createMultipleObjectiveLp();
+          highs.options.blendMultiObjectives = true;
+          highs.passLinearObjectives([
+            LinearObjective(
+              weight: -1.0,
+              offset: -1.0,
+              coefficients: const [1.0, 1.0],
+              absTolerance: 0.0,
+              relTolerance: 0.0,
+              priority: 10,
+            ),
+            LinearObjective(
+              weight: 1e-4,
+              offset: 0.0,
+              coefficients: const [1.0, 0.0],
+              absTolerance: 0.0,
+              relTolerance: 0.0,
+              priority: 0,
+            ),
+          ]);
+
+          expect(highs.run(), equals(ModelStatus.optimal));
+          expect(highs.objectiveValue, closeTo(-6.9998, 1e-9));
+          final sol = highs.solution;
+          _expectVectorCloseTo(sol.colValue, [2.0, 6.0], tol: 1e-9);
+          _expectVectorCloseTo(sol.rowValue, [12.0, 8.0, 14.0], tol: 1e-9);
+          expect(sol.colDual, isNotNull);
+          expect(sol.rowDual, isNotNull);
+        });
+
+        test('Case 2: lexicographic mode with absTolerance binding', () {
+          final highs = createMultipleObjectiveLp();
+          highs.options.blendMultiObjectives = false;
+          highs.passLinearObjectives([
+            LinearObjective(
+              weight: -1.0,
+              offset: -1.0,
+              coefficients: const [1.0001, 1.0],
+              absTolerance: 1e-5,
+              relTolerance: 0.05,
+              priority: 10,
+            ),
+            LinearObjective(
+              weight: 1e-3,
+              offset: 0.0,
+              coefficients: const [1.0, 0.0],
+              absTolerance: 0.0,
+              relTolerance: 0.0,
+              priority: 0,
+            ),
+          ]);
+
+          expect(highs.run(), equals(ModelStatus.optimal));
+          expect(highs.objectiveValue, equals(0.0));
+          final sol = highs.solution;
+          _expectVectorCloseTo(sol.colValue, [4.9, 3.1]);
+          _expectVectorCloseTo(sol.rowValue, [17.8, 8.0, 11.1]);
+          expect(sol.colDual, isNull);
+          expect(sol.rowDual, isNull);
+        });
+
+        test('Case 3: lexicographic mode with relTolerance binding', () {
+          final highs = createMultipleObjectiveLp();
+          highs.options.blendMultiObjectives = false;
+          highs.passLinearObjectives([
+            LinearObjective(
+              weight: -1.0,
+              offset: -1.0,
+              coefficients: const [1.0001, 1.0],
+              absTolerance: -1.0,
+              relTolerance: 0.05,
+              priority: 10,
+            ),
+            LinearObjective(
+              weight: 1e-3,
+              offset: 0.0,
+              coefficients: const [1.0, 0.0],
+              absTolerance: 0.0,
+              relTolerance: 0.0,
+              priority: 0,
+            ),
+          ]);
+
+          expect(highs.run(), equals(ModelStatus.optimal));
+          expect(highs.objectiveValue, equals(0.0));
+          final sol = highs.solution;
+          _expectVectorCloseTo(sol.colValue, [1.3006898620, 6.3496550690]);
+          expect(0.5001 * sol.colValue[0], closeTo(0.650475, _tol));
+          expect(sol.colValue[0] + 2.0 * sol.colValue[1], closeTo(14.0, _tol));
+          expect(sol.rowValue, hasLength(3));
+          expect(sol.colDual, isNull);
+          expect(sol.rowDual, isNull);
+        });
+      });
+
+      group('upstream multi_objective.py 20-var binary MIP', () {
+        const profit = [
+          [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+          ],
+          [
+            1.0,
+            1.0,
+            0.0,
+            0.0,
+            1.0,
+            1.0,
+            0.0,
+            0.0,
+            1.0,
+            1.0,
+            0.0,
+            0.0,
+            1.0,
+            1.0,
+            0.0,
+            0.0,
+            1.0,
+            1.0,
+            0.0,
+            0.0,
+          ],
+          [
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+          ],
+          [
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            1.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            1.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+          ],
+        ];
+
+        Solver createBinaryKnapsackMip() {
+          final highs = _createSolver();
+          highs.passMip(
+            colCost: List.filled(20, 0.0),
+            colLower: List.filled(20, 0.0),
+            colUpper: List.filled(20, 1.0),
+            rowLower: const [-double.infinity],
+            rowUpper: const [13.0],
+            a: Matrix.fromDense([List.filled(20, 1.0)]),
+            integrality: List.filled(20, VariableType.integer),
+          );
+          return highs;
+        }
+
+        test('lexicographic mode', () {
+          final highs = createBinaryKnapsackMip();
+          highs.options.blendMultiObjectives = false;
+          highs.passLinearObjectives([
+            for (var k = 0; k < profit.length; k++)
+              LinearObjective(
+                weight: -1.0,
+                offset: 0.0,
+                coefficients: profit[k],
+                absTolerance: 0.01,
+                relTolerance: 0.001,
+                priority: -k,
+              ),
+          ]);
+
+          expect(highs.run(), equals(ModelStatus.optimal));
+          expect(highs.objectiveValue, equals(0.0));
+          final sol = highs.solution;
+          _expectIntegral(sol.colValue);
+          final sumX = sol.colValue.reduce((a, b) => a + b);
+          expect(sumX, lessThanOrEqualTo(13.0 + _tol));
+          expect(sol.rowValue, hasLength(1));
+          expect(sol.rowValue[0], closeTo(sumX, _tol));
+          expect(sol.colDual, isNull);
+          expect(sol.rowDual, isNull);
+
+          final objValues = [
+            for (final coeffs in profit) dot(coeffs, sol.colValue),
+          ];
+          _expectVectorCloseTo(objValues, [10.0, 7.0, 4.0, 6.0]);
+        });
+
+        test('blended mode', () {
+          final highs = createBinaryKnapsackMip();
+          highs.options.blendMultiObjectives = true;
+          highs.passLinearObjectives([
+            for (var k = 0; k < profit.length; k++)
+              LinearObjective(
+                weight: -1.0 / (k + 1),
+                offset: 0.0,
+                coefficients: profit[k],
+                absTolerance: 0.0,
+                relTolerance: 0.0,
+                priority: 0,
+              ),
+          ]);
+
+          expect(highs.run(), equals(ModelStatus.optimal));
+          expect(highs.objectiveValue, closeTo(-197.0 / 12.0, _tol));
+          final sol = highs.solution;
+          _expectIntegral(sol.colValue);
+          final sumX = sol.colValue.reduce((a, b) => a + b);
+          expect(sumX, lessThanOrEqualTo(13.0 + _tol));
+          expect(sol.rowValue, hasLength(1));
+          expect(sol.rowValue[0], closeTo(sumX, _tol));
+          expect(sol.colDual, isNull);
+          expect(sol.rowDual, isNull);
+
+          final objValues = [
+            for (final coeffs in profit) dot(coeffs, sol.colValue),
+          ];
+          _expectVectorCloseTo(objValues, [9.0, 8.0, 5.0, 7.0]);
+        });
+      });
+
+      test(
+        'raw FFI Highs_passLinearObjectives / Highs_addLinearObjective parity',
+        () {
+          Solver createBaseLp() {
+            final s = _createSolver();
+            s.passLp(
+              colCost: const [0.0, 0.0],
+              colLower: const [0.0, 0.0],
+              colUpper: const [double.infinity, double.infinity],
+              rowLower: const [
+                -double.infinity,
+                -double.infinity,
+                -double.infinity,
+              ],
+              rowUpper: const [18.0, 8.0, 14.0],
+              a: Matrix.fromDense(const [
+                [3.0, 1.0],
+                [1.0, 1.0],
+                [1.0, 2.0],
+              ]),
+            );
+            return s;
+          }
+
+          final objectives = [
+            LinearObjective(
+              weight: -1.0,
+              offset: -1.0,
+              coefficients: const [1.0001, 1.0],
+              absTolerance: 1e-5,
+              relTolerance: 0.05,
+              priority: 10,
+            ),
+            LinearObjective(
+              weight: 1e-3,
+              offset: 0.0,
+              coefficients: const [1.0, 0.0],
+              absTolerance: 0.0,
+              relTolerance: 0.0,
+              priority: 0,
+            ),
+          ];
+
+          for (final blend in [true, false]) {
+            // High-level via passLinearObjectives.
+            final wrappedPass = createBaseLp();
+            wrappedPass.options.blendMultiObjectives = blend;
+            wrappedPass.passLinearObjectives(objectives);
+            expect(wrappedPass.run(), equals(ModelStatus.optimal));
+
+            // High-level via addLinearObjective.
+            final wrappedAdd = createBaseLp();
+            wrappedAdd.options.blendMultiObjectives = blend;
+            for (final obj in objectives) {
+              wrappedAdd.addLinearObjective(obj);
+            }
+            expect(wrappedAdd.run(), equals(ModelStatus.optimal));
+
+            // Raw FFI via Highs_passLinearObjectives and
+            // Highs_addLinearObjective.
+            using((arena) {
+              final rawPass = createBaseLp();
+              rawPass.options.blendMultiObjectives = blend;
+              final count = objectives.length;
+              final weightsPtr = arena<ffi.Double>(count);
+              final offsetsPtr = arena<ffi.Double>(count);
+              final coeffsPtr = arena<ffi.Double>(count * 2);
+              final absTolPtr = arena<ffi.Double>(count);
+              final relTolPtr = arena<ffi.Double>(count);
+              final prioritiesPtr = arena<HighsInt>(count);
+              for (var i = 0; i < count; i++) {
+                final o = objectives[i];
+                weightsPtr[i] = o.weight;
+                offsetsPtr[i] = o.offset;
+                coeffsPtr[i * 2] = o.coefficients[0];
+                coeffsPtr[i * 2 + 1] = o.coefficients[1];
+                absTolPtr[i] = o.absTolerance;
+                relTolPtr[i] = o.relTolerance;
+                prioritiesPtr[i] = o.priority;
+              }
+              expect(
+                Highs_passLinearObjectives(
+                  rawPass.pointer,
+                  count,
+                  weightsPtr,
+                  offsetsPtr,
+                  coeffsPtr,
+                  absTolPtr,
+                  relTolPtr,
+                  prioritiesPtr,
+                ),
+                equals(kHighsStatusOk),
+              );
+              expect(Highs_run(rawPass.pointer), equals(kHighsStatusOk));
+
+              final rawAdd = createBaseLp();
+              rawAdd.options.blendMultiObjectives = blend;
+              for (final o in objectives) {
+                final cPtr = arena<ffi.Double>(2)
+                  ..asTypedList(2).setAll(0, o.coefficients);
+                expect(
+                  Highs_addLinearObjective(
+                    rawAdd.pointer,
+                    o.weight,
+                    o.offset,
+                    cPtr,
+                    o.absTolerance,
+                    o.relTolerance,
+                    o.priority,
+                  ),
+                  equals(kHighsStatusOk),
+                );
+              }
+              expect(Highs_run(rawAdd.pointer), equals(kHighsStatusOk));
+
+              final passColVal = arena<ffi.Double>(2);
+              final passRowVal = arena<ffi.Double>(3 + (blend ? 0 : count - 1));
+              expect(
+                Highs_getSolution(
+                  rawPass.pointer,
+                  passColVal,
+                  ffi.nullptr,
+                  passRowVal,
+                  ffi.nullptr,
+                ),
+                equals(kHighsStatusOk),
+              );
+              final addColVal = arena<ffi.Double>(2);
+              final addRowVal = arena<ffi.Double>(3 + (blend ? 0 : count - 1));
+              expect(
+                Highs_getSolution(
+                  rawAdd.pointer,
+                  addColVal,
+                  ffi.nullptr,
+                  addRowVal,
+                  ffi.nullptr,
+                ),
+                equals(kHighsStatusOk),
+              );
+
+              final wrappedPassSol = wrappedPass.solution;
+              final wrappedAddSol = wrappedAdd.solution;
+              expect(
+                wrappedPass.objectiveValue,
+                closeTo(Highs_getObjectiveValue(rawPass.pointer), 1e-9),
+              );
+              expect(
+                wrappedAdd.objectiveValue,
+                closeTo(Highs_getObjectiveValue(rawAdd.pointer), 1e-9),
+              );
+              _expectVectorCloseTo(
+                wrappedPassSol.colValue,
+                passColVal.asTypedList(2),
+                tol: 1e-9,
+              );
+              _expectVectorCloseTo(
+                wrappedAddSol.colValue,
+                addColVal.asTypedList(2),
+                tol: 1e-9,
+              );
+              _expectVectorCloseTo(
+                wrappedPassSol.rowValue,
+                passRowVal.asTypedList(3),
+                tol: 1e-9,
+              );
+              _expectVectorCloseTo(
+                wrappedAddSol.rowValue,
+                addRowVal.asTypedList(3),
+                tol: 1e-9,
+              );
+            });
+          }
+        },
+      );
+    });
   });
 }

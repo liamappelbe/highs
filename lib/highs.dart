@@ -18,6 +18,7 @@ library;
 export 'src/basis.dart';
 export 'src/highs_bindings.g.dart';
 export 'src/iis.dart';
+export 'src/linear_objective.dart';
 export 'src/matrix.dart';
 export 'src/solution.dart';
 export 'src/solver.dart';
