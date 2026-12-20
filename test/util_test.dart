@@ -321,6 +321,15 @@ void main() {
         IisStatus.fromValue,
       );
     });
+
+    test('HessianFormat matches HiGHS constants', () {
+      expect(HessianFormat.values, hasLength(2));
+      expect(
+        HessianFormat.triangular.value,
+        equals(kHighsHessianFormatTriangular),
+      );
+      expect(HessianFormat.square.value, equals(kHighsHessianFormatSquare));
+    });
   });
 
   group('checkLength', () {
@@ -448,6 +457,7 @@ void main() {
         expect(copyDoubleList(arena, null), equals(ffi.nullptr));
         expect(copyDoubleList(arena, []), equals(ffi.nullptr));
         expect(copyIntList(arena, []), equals(ffi.nullptr));
+        expect(copyEnumList(arena, null), equals(ffi.nullptr));
         expect(copyEnumList(arena, const []), equals(ffi.nullptr));
         expect(allocIntList(arena, 0), equals(ffi.nullptr));
         expect(allocIntList(arena, -1), equals(ffi.nullptr));
@@ -574,43 +584,111 @@ void main() {
     });
   });
 
-  group('copyOptionalMatrix', () {
-    test('returns zero and null pointers for null or empty matrix', () {
-      using((arena) {
-        final (nnzNull, startsNull, indexNull, valueNull) = copyOptionalMatrix(
-          arena,
-          null,
-        );
-        expect(nnzNull, equals(0));
-        expect(startsNull, equals(ffi.nullptr));
-        expect(indexNull, equals(ffi.nullptr));
-        expect(valueNull, equals(ffi.nullptr));
+  group('checkHessian', () {
+    Matcher throwsArg(String name) =>
+        throwsA(isA<ArgumentError>().having((e) => e.name, 'name', name));
 
+    test('accepts matching square colwise matrices', () {
+      expect(() => checkHessian(Matrix.zeros(0, 0), 0), returnsNormally);
+      expect(() => checkHessian(Matrix.zeros(3, 3), 3), returnsNormally);
+      expect(
+        () => checkHessian(Matrix.zeros(0, 0), 3, allowSmaller: true),
+        returnsNormally,
+      );
+      expect(
+        () => checkHessian(Matrix.zeros(2, 2), 3, allowSmaller: true),
+        returnsNormally,
+      );
+      expect(
+        () => checkHessian(Matrix.zeros(3, 3), 3, allowSmaller: true),
+        returnsNormally,
+      );
+    });
+
+    test('rejects rowwise, non-square, and mismatched dimensions', () {
+      final rowwise = Matrix.zeros(2, 2, format: MatrixFormat.rowwise);
+      expect(() => checkHessian(rowwise, 2), throwsArg('hessian.format'));
+
+      final nonSquare = Matrix.zeros(2, 3);
+      expect(() => checkHessian(nonSquare, 3), throwsArg('hessian'));
+
+      // Exact dimension required when allowSmaller is false.
+      expect(
+        () => checkHessian(Matrix.zeros(2, 2), 3),
+        throwsArg('hessian.cols'),
+      );
+      expect(
+        () => checkHessian(Matrix.zeros(4, 4), 3),
+        throwsArg('hessian.cols'),
+      );
+
+      // Exceeding numCol is rejected even when allowSmaller is true.
+      expect(
+        () => checkHessian(Matrix.zeros(4, 4), 3, allowSmaller: true),
+        throwsArg('hessian.cols'),
+      );
+    });
+  });
+
+  group('copyOptionalMatrix and copyOptionalHessian', () {
+    test('return zero and null pointers for null or empty matrix', () {
+      using((arena) {
         final empty = Matrix.zeros(2, 2);
-        final (nnzEmpty, startsEmpty, indexEmpty, valueEmpty) =
-            copyOptionalMatrix(arena, empty);
-        expect(nnzEmpty, equals(0));
-        expect(startsEmpty, equals(ffi.nullptr));
-        expect(indexEmpty, equals(ffi.nullptr));
-        expect(valueEmpty, equals(ffi.nullptr));
+        for (final copy in [copyOptionalMatrix, copyOptionalHessian]) {
+          for (final input in [null, empty]) {
+            final (nnz, starts, index, value) = copy(arena, input);
+            expect(nnz, equals(0));
+            expect(starts, equals(ffi.nullptr));
+            expect(index, equals(ffi.nullptr));
+            expect(value, equals(ffi.nullptr));
+          }
+        }
       });
     });
 
-    test('copies non-empty matrix buffers', () {
+    test('copyOptionalMatrix and sorted copyOptionalHessian copy buffers', () {
       final m = Matrix.fromDense([
         [1.0, 0.0],
         [0.0, 2.5],
       ]);
       using((arena) {
-        final (nnz, starts, index, value) = copyOptionalMatrix(arena, m);
-        expect(nnz, equals(2));
-        expect(starts[0], equals(0));
-        expect(starts[1], equals(1));
-        expect(starts[2], equals(2));
-        expect(index[0], equals(0));
-        expect(index[1], equals(1));
-        expect(value[0], equals(1.0));
-        expect(value[1], equals(2.5));
+        for (final copy in [copyOptionalMatrix, copyOptionalHessian]) {
+          final (nnz, starts, index, value) = copy(arena, m);
+          expect(nnz, equals(2));
+          expect(starts[0], equals(0));
+          expect(starts[1], equals(1));
+          expect(starts[2], equals(2));
+          expect(index[0], equals(0));
+          expect(index[1], equals(1));
+          expect(value[0], equals(1.0));
+          expect(value[1], equals(2.5));
+        }
+      });
+    });
+
+    test('copyOptionalHessian sorts unsorted CSC columns preserving pairs', () {
+      // Column 0 has row indices [2, 0, 1] with values [30.0, 10.0, 20.0];
+      // column 1 is empty; column 2 has [2, 1] with [50.0, 40.0].
+      final unsorted = Matrix.fromCsc(
+        rows: 3,
+        cols: 3,
+        colPointers: [0, 3, 3, 5],
+        rowIndices: [2, 0, 1, 2, 1],
+        values: [30.0, 10.0, 20.0, 50.0, 40.0],
+      );
+      using((arena) {
+        final (nnz, starts, index, value) = copyOptionalHessian(
+          arena,
+          unsorted,
+        );
+        expect(nnz, equals(5));
+        expect([for (var i = 0; i < 4; i++) starts[i]], equals([0, 3, 3, 5]));
+        expect([
+          for (var i = 0; i < nnz; i++) index[i],
+        ], equals([0, 1, 2, 1, 2]));
+        expect([
+          for (var i = 0; i < nnz; i++) value[i],
+        ], equals([10.0, 20.0, 30.0, 40.0, 50.0]));
       });
     });
   });

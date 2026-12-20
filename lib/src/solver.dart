@@ -88,6 +88,16 @@ class Solver implements ffi.Finalizable {
   /// The number of nonzeros in the incumbent model's constraint matrix.
   int get numNz => Highs_getNumNz(pointer);
 
+  /// The number of nonzeros in the incumbent model's quadratic objective
+  /// Hessian.
+  ///
+  /// Returns `0` for models without a Hessian (such as LPs and MIPs). For
+  /// models with a non-empty Hessian, HiGHS stores the matrix in
+  /// lower-triangular format with explicit `0.0` diagonal entries for every
+  /// column `0..numCol - 1`, so this count includes those explicit zero
+  /// diagonals.
+  int get hessianNumNz => Highs_getHessianNumNz(pointer);
+
   /// Resets options and clears the incumbent model and solver state.
   void clear() {
     checkStatus(Highs_clear(pointer), 'Highs_clear');
@@ -210,16 +220,44 @@ class Solver implements ffi.Finalizable {
     checkStatus(Highs_resetOptions(pointer), 'Highs_resetOptions');
   }
 
-  void _passModel({
+  /// Passes a complete optimization model (LP, MIP, or QP) to HiGHS:
+  ///
+  ///     min/max  0.5 * x^T * Q * x + colCost^T * x + offset
+  ///     s.t.     rowLower <= a * x <= rowUpper
+  ///              colLower <= x <= colUpper
+  ///              x_j satisfies integrality[j]  (when provided)
+  ///
+  /// Use [double.infinity] and `-double.infinity` directly for unbounded
+  /// variable or constraint limits.
+  ///
+  /// When [hessian] is provided, it must be a square [MatrixFormat.colwise]
+  /// (CSC) matrix of dimension `a.cols x a.cols`, interpreted according to
+  /// [hessianFormat] (defaulting to [HessianFormat.square]). An all-zero
+  /// [hessian] (`hessian.nnz == 0`) is equivalent to passing `hessian: null`.
+  /// For convex optimization, `Q` must be positive semi-definite for
+  /// [ObjectiveSense.minimize] or negative semi-definite for
+  /// [ObjectiveSense.maximize].
+  ///
+  /// HiGHS does not solve mixed-integer quadratic programs (MIQP): passing both
+  /// a non-empty [hessian] and non-continuous [integrality] loads the model,
+  /// and [run] will throw a [HighsException] unless
+  /// `options.advanced.solveRelaxation` is enabled.
+  ///
+  /// Throws [ArgumentError] on dimension, format, or NaN/non-finite input
+  /// violations, and [HighsException] if HiGHS rejects the model (such as an
+  /// asymmetric square Hessian).
+  void passModel({
     required List<double> colCost,
     required List<double> colLower,
     required List<double> colUpper,
     required List<double> rowLower,
     required List<double> rowUpper,
     required Matrix a,
-    required ObjectiveSense sense,
-    required double offset,
+    Matrix? hessian,
+    HessianFormat hessianFormat = HessianFormat.square,
     List<VariableType>? integrality,
+    ObjectiveSense sense = ObjectiveSense.minimize,
+    double offset = 0.0,
   }) {
     final p = pointer;
     checkFinite(offset, 'offset');
@@ -235,6 +273,9 @@ class Solver implements ffi.Finalizable {
     checkNoNaN(colUpper, 'colUpper');
     checkNoNaN(rowLower, 'rowLower');
     checkNoNaN(rowUpper, 'rowUpper');
+    if (hessian != null) {
+      checkHessian(hessian, numCol);
+    }
     if (integrality != null) {
       checkLength(integrality.length, numCol, 'integrality');
     }
@@ -245,56 +286,98 @@ class Solver implements ffi.Finalizable {
       final colUpperPtr = copyDoubleList(arena, colUpper);
       final rowLowerPtr = copyDoubleList(arena, rowLower);
       final rowUpperPtr = copyDoubleList(arena, rowUpper);
-      final aStartPtr = copyIntList(arena, a.start);
-      final aIndexPtr = copyIntList(arena, a.index);
-      final aValuePtr = copyDoubleList(arena, a.value);
+      final (aNnz, aStartPtr, aIndexPtr, aValuePtr) = copyOptionalMatrix(
+        arena,
+        a,
+      );
+      final (qNnz, qStartPtr, qIndexPtr, qValuePtr) = copyOptionalHessian(
+        arena,
+        hessian,
+      );
+      final integralityPtr = copyEnumList(arena, integrality);
 
-      if (integrality == null) {
-        checkStatus(
-          Highs_passLp(
-            p,
-            numCol,
-            numRow,
-            a.nnz,
-            a.format.value,
-            sense.value,
-            offset,
-            colCostPtr,
-            colLowerPtr,
-            colUpperPtr,
-            rowLowerPtr,
-            rowUpperPtr,
-            aStartPtr,
-            aIndexPtr,
-            aValuePtr,
-          ),
-          'Highs_passLp',
-        );
-      } else {
-        final integralityPtr = copyEnumList(arena, integrality);
-        checkStatus(
-          Highs_passMip(
-            p,
-            numCol,
-            numRow,
-            a.nnz,
-            a.format.value,
-            sense.value,
-            offset,
-            colCostPtr,
-            colLowerPtr,
-            colUpperPtr,
-            rowLowerPtr,
-            rowUpperPtr,
-            aStartPtr,
-            aIndexPtr,
-            aValuePtr,
-            integralityPtr,
-          ),
-          'Highs_passMip',
-        );
-      }
+      checkStatus(
+        Highs_passModel(
+          p,
+          numCol,
+          numRow,
+          aNnz,
+          qNnz,
+          a.format.value,
+          hessianFormat.value,
+          sense.value,
+          offset,
+          colCostPtr,
+          colLowerPtr,
+          colUpperPtr,
+          rowLowerPtr,
+          rowUpperPtr,
+          aStartPtr,
+          aIndexPtr,
+          aValuePtr,
+          qStartPtr,
+          qIndexPtr,
+          qValuePtr,
+          integralityPtr,
+        ),
+        'Highs_passModel',
+      );
     });
+  }
+
+  /// Passes a quadratic objective Hessian matrix [hessian] to the incumbent
+  /// model, setting the objective to `0.5 * x^T * Q * x + c^T * x + offset`.
+  ///
+  /// [hessian] must be a square [MatrixFormat.colwise] (CSC) matrix with
+  /// `hessian.cols <= numCol`. When `hessian.cols < numCol`, it applies to the
+  /// leading columns `0..hessian.cols - 1` and trailing columns have zero
+  /// quadratic terms. Passing a `0x0` or all-zero matrix (`hessian.nnz == 0`)
+  /// clears any existing Hessian (see also [clearHessian]).
+  ///
+  /// Use [format] (defaulting to [HessianFormat.square]) to specify whether
+  /// [hessian] is stored in full symmetric or lower-triangular CSC form. For
+  /// convexity and MIQP restrictions, see [passModel].
+  void passHessian(
+    Matrix hessian, {
+    HessianFormat format = HessianFormat.square,
+  }) {
+    final p = pointer;
+    checkHessian(hessian, Highs_getNumCol(p), allowSmaller: true);
+    using((arena) {
+      final (qNnz, startPtr, indexPtr, valuePtr) = copyOptionalHessian(
+        arena,
+        hessian,
+      );
+      checkStatus(
+        Highs_passHessian(
+          p,
+          qNnz == 0 ? 0 : hessian.cols,
+          qNnz,
+          format.value,
+          startPtr,
+          indexPtr,
+          valuePtr,
+        ),
+        'Highs_passHessian',
+      );
+    });
+  }
+
+  /// Clears any quadratic objective Hessian on the incumbent model, returning
+  /// it to a linear objective.
+  void clearHessian() {
+    checkStatus(
+      Highs_passHessian(
+        pointer,
+        0,
+        0,
+        kHighsHessianFormatTriangular,
+        ffi.nullptr,
+        ffi.nullptr,
+        ffi.nullptr,
+      ),
+      'Highs_passHessian',
+    );
   }
 
   /// Passes a linear program (LP) to HiGHS:
@@ -314,7 +397,7 @@ class Solver implements ffi.Finalizable {
     required Matrix a,
     ObjectiveSense sense = ObjectiveSense.minimize,
     double offset = 0.0,
-  }) => _passModel(
+  }) => passModel(
     colCost: colCost,
     colLower: colLower,
     colUpper: colUpper,
@@ -344,7 +427,7 @@ class Solver implements ffi.Finalizable {
     required List<VariableType> integrality,
     ObjectiveSense sense = ObjectiveSense.minimize,
     double offset = 0.0,
-  }) => _passModel(
+  }) => passModel(
     colCost: colCost,
     colLower: colLower,
     colUpper: colUpper,

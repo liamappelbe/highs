@@ -24,6 +24,7 @@ export 'src/solver.dart';
 export 'src/util.dart'
     show
         BasisStatus,
+        HessianFormat,
         HighsException,
         IisBoundStatus,
         IisStatus,

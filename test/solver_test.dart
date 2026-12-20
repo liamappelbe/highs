@@ -58,6 +58,7 @@ void main() {
         expect(highs.numCol, equals(0));
         expect(highs.numRow, equals(0));
         expect(highs.numNz, equals(0));
+        expect(highs.hessianNumNz, equals(0));
         expect(highs.modelStatus, equals(ModelStatus.notSet));
         expect(highs.info.primalSolutionStatus, equals(SolutionStatus.none));
         expect(highs.info.dualSolutionStatus, equals(SolutionStatus.none));
@@ -92,6 +93,7 @@ void main() {
       expect(() => highs.numCol, throwsStateError);
       expect(() => highs.numRow, throwsStateError);
       expect(() => highs.numNz, throwsStateError);
+      expect(() => highs.hessianNumNz, throwsStateError);
       expect(() => highs.options.outputFlag, throwsStateError);
       expect(() => highs.options.outputFlag = false, throwsStateError);
       expect(() => highs.options.simplexIterationLimit, throwsStateError);
@@ -111,6 +113,19 @@ void main() {
       expect(() => highs.options.advanced.logGithash = false, throwsStateError);
       expect(() => highs.options.reset(), throwsStateError);
       final emptyMatrix = Matrix.zeros(0, 0);
+      expect(
+        () => highs.passModel(
+          colCost: const [],
+          colLower: const [],
+          colUpper: const [],
+          rowLower: const [],
+          rowUpper: const [],
+          a: emptyMatrix,
+        ),
+        throwsStateError,
+      );
+      expect(() => highs.passHessian(emptyMatrix), throwsStateError);
+      expect(() => highs.clearHessian(), throwsStateError);
       expect(
         () => highs.passLp(
           colCost: const [],
@@ -3006,6 +3021,367 @@ void main() {
           );
         },
       );
+    });
+
+    group('quadratic programming (passHessian, clearHessian, passModel)', () {
+      // Base linear part for 2-variable QP:
+      //   min  0.5 * x^T * [[2, 1], [1, 2]] * x - 4*x0 - 5*x1
+      //   s.t. x0 + x1 >= 4, x0 >= 0, x1 >= 0
+      // Optimal solution: x = [1.5, 2.5], obj = -6.25.
+      final aBase = Matrix.fromDense([
+        [1.0, 1.0],
+      ]);
+      const costBase = [-4.0, -5.0];
+      const colLowerBase = [0.0, 0.0];
+      const colUpperBase = [double.infinity, double.infinity];
+      const rowLowerBase = [4.0];
+      const rowUpperBase = [double.infinity];
+
+      final qTriangular = Matrix.fromDense([
+        [2.0, 0.0],
+        [1.0, 2.0],
+      ]);
+      final qSquare = Matrix.fromDense([
+        [2.0, 1.0],
+        [1.0, 2.0],
+      ]);
+
+      Solver createBaseLp() {
+        final highs = _createSolver(silent: true);
+        highs.passLp(
+          colCost: costBase,
+          colLower: colLowerBase,
+          colUpper: colUpperBase,
+          rowLower: rowLowerBase,
+          rowUpper: rowUpperBase,
+          a: aBase,
+        );
+        return highs;
+      }
+
+      void passBaseModel(
+        Solver highs, {
+        Matrix? a,
+        Matrix? hessian,
+        HessianFormat hessianFormat = HessianFormat.square,
+        List<VariableType>? integrality,
+      }) {
+        highs.passModel(
+          colCost: costBase,
+          colLower: colLowerBase,
+          colUpper: colUpperBase,
+          rowLower: rowLowerBase,
+          rowUpper: rowUpperBase,
+          a: a ?? aBase,
+          hessian: hessian,
+          hessianFormat: hessianFormat,
+          integrality: integrality,
+        );
+      }
+
+      test('hessianNumNz tracks zero diagonals and clears properly', () {
+        final highs = _createSolver(silent: true);
+        expect(highs.hessianNumNz, equals(0));
+        // 0-column model accepts 0x0 passHessian and 0x0 passModel.
+        highs.passHessian(Matrix.zeros(0, 0));
+        expect(highs.hessianNumNz, equals(0));
+        highs.passModel(
+          colCost: const [],
+          colLower: const [],
+          colUpper: const [],
+          rowLower: const [],
+          rowUpper: const [],
+          a: Matrix.zeros(0, 0),
+          hessian: Matrix.zeros(0, 0),
+        );
+        expect(highs.hessianNumNz, equals(0));
+
+        highs.passLp(
+          colCost: [0.0, 0.0, 0.0],
+          colLower: [0.0, 0.0, 0.0],
+          colUpper: [1.0, 1.0, 1.0],
+          rowLower: const [],
+          rowUpper: const [],
+          a: Matrix.zeros(0, 3),
+        );
+        expect(highs.hessianNumNz, equals(0));
+
+        // Single nonzero at (2, 2): HiGHS inserts explicit 0.0 diagonals for
+        // columns 0 and 1, yielding 3 stored Hessian nonzeros.
+        final qSingle = Matrix.fromDense([
+          [0.0, 0.0, 0.0],
+          [0.0, 0.0, 0.0],
+          [0.0, 0.0, 2.0],
+        ]);
+        highs.passHessian(qSingle);
+        expect(highs.hessianNumNz, equals(3));
+
+        // Clearing via 0x0 matrix resets hessianNumNz to 0.
+        highs.passHessian(Matrix.zeros(0, 0));
+        expect(highs.hessianNumNz, equals(0));
+
+        // Re-populate and clear via all-zero NxN matrix.
+        highs.passHessian(qSingle);
+        expect(highs.hessianNumNz, equals(3));
+        highs.passHessian(Matrix.zeros(3, 3));
+        expect(highs.hessianNumNz, equals(0));
+
+        // Explicit 0.0 stored in Matrix.fromCsc is stripped by HiGHS.
+        highs.passHessian(qSingle);
+        expect(highs.hessianNumNz, equals(3));
+        highs.passHessian(
+          Matrix.fromCsc(
+            rows: 3,
+            cols: 3,
+            colPointers: [0, 1, 1, 1],
+            rowIndices: [0],
+            values: [0.0],
+          ),
+        );
+        expect(highs.hessianNumNz, equals(0));
+
+        // Re-populate and clear via clearModel().
+        highs.passHessian(qSingle);
+        expect(highs.hessianNumNz, equals(3));
+        highs.clearModel();
+        expect(highs.hessianNumNz, equals(0));
+      });
+
+      test('clearHessian restores linear objective on a solved QP', () {
+        final highs = _createSolver(silent: true);
+        highs.passModel(
+          colCost: costBase,
+          colLower: colLowerBase,
+          colUpper: const [3.0, 3.0],
+          rowLower: rowLowerBase,
+          rowUpper: rowUpperBase,
+          a: aBase,
+          hessian: qSquare,
+        );
+        expect(highs.hessianNumNz, equals(3));
+        _expectOptimal(highs, -6.25, [1.5, 2.5]);
+
+        highs.clearHessian();
+        expect(highs.hessianNumNz, equals(0));
+        // Without the quadratic term, min -4*x0 - 5*x1 s.t. x <= 3 hits [3, 3].
+        _expectOptimal(highs, -27.0, [3.0, 3.0]);
+      });
+
+      test('solves convex QP via passLp + passHessian in square and triangular '
+          'formats', () {
+        final variants = [
+          (qSquare, HessianFormat.square),
+          (qTriangular, HessianFormat.triangular),
+          // Upper-triangular entry in triangular format: HiGHS warns,
+          // transposes (0, 1) into (1, 0), and sums it with (1, 0).
+          (
+            Matrix.fromDense([
+              [2.0, 0.6],
+              [0.4, 2.0],
+            ]),
+            HessianFormat.triangular,
+          ),
+        ];
+        for (final (q, format) in variants) {
+          final highs = createBaseLp();
+          if (format == HessianFormat.square) {
+            highs.passHessian(q);
+          } else {
+            highs.passHessian(q, format: format);
+          }
+          expect(highs.hessianNumNz, equals(3));
+          _expectOptimal(highs, -6.25, [1.5, 2.5]);
+        }
+      });
+
+      test(
+        'sorts unsorted CSC Hessian columns in passHessian and passModel',
+        () {
+          // Column 0 has row indices [1, 0] (off-diagonal before diagonal).
+          final unsorted = Matrix.fromCsc(
+            rows: 2,
+            cols: 2,
+            colPointers: [0, 2, 3],
+            rowIndices: [1, 0, 1],
+            values: [1.0, 2.0, 2.0],
+          );
+
+          final viaPassHessian = createBaseLp();
+          viaPassHessian.passHessian(
+            unsorted,
+            format: HessianFormat.triangular,
+          );
+          expect(viaPassHessian.hessianNumNz, equals(3));
+          _expectOptimal(viaPassHessian, -6.25, [1.5, 2.5]);
+
+          final viaPassModel = _createSolver(silent: true);
+          passBaseModel(
+            viaPassModel,
+            hessian: unsorted,
+            hessianFormat: HessianFormat.triangular,
+          );
+          expect(viaPassModel.hessianNumNz, equals(3));
+          _expectOptimal(viaPassModel, -6.25, [1.5, 2.5]);
+        },
+      );
+
+      test('solves QP via passModel with square, rowwise A, and zero Hessian', () {
+        // Default HessianFormat.square with colwise A.
+        final withQ = _createSolver(silent: true);
+        passBaseModel(withQ, hessian: qSquare);
+        expect(withQ.hessianNumNz, equals(3));
+        _expectOptimal(withQ, -6.25, [1.5, 2.5]);
+
+        // Rowwise (CSR) constraint matrix A paired with colwise (CSC) Hessian.
+        final withRowwiseA = _createSolver(silent: true);
+        passBaseModel(
+          withRowwiseA,
+          a: Matrix.fromDense([
+            [1.0, 1.0],
+          ], format: MatrixFormat.rowwise),
+          hessian: qSquare,
+        );
+        expect(withRowwiseA.hessianNumNz, equals(3));
+        _expectOptimal(withRowwiseA, -6.25, [1.5, 2.5]);
+
+        // passModel with all-zero NxN hessian solves as an LP with 0 nnz.
+        final lpZero = _createSolver(silent: true);
+        lpZero.passModel(
+          colCost: [2.0, 3.0],
+          colLower: [0.0, 0.0],
+          colUpper: [double.infinity, double.infinity],
+          rowLower: [4.0],
+          rowUpper: [double.infinity],
+          a: aBase,
+          hessian: Matrix.zeros(2, 2),
+        );
+        expect(lpZero.hessianNumNz, equals(0));
+        _expectOptimal(lpZero, 8.0, [4.0, 0.0]);
+      });
+
+      test(
+        'supports partial-dimension passHessian (hessian.cols < numCol)',
+        () {
+          for (final (q, format) in [
+            (qSquare, HessianFormat.square),
+            (qTriangular, HessianFormat.triangular),
+          ]) {
+            final highs = _createSolver(silent: true);
+            highs.passLp(
+              colCost: [-4.0, -5.0, -10.0],
+              colLower: [0.0, 0.0, 0.0],
+              colUpper: [double.infinity, double.infinity, 1.0],
+              rowLower: [5.0],
+              rowUpper: [double.infinity],
+              a: Matrix.fromDense([
+                [1.0, 1.0, 1.0],
+              ]),
+            );
+            // 2x2 Hessian on a 3-column model: HiGHS auto-pads column 2 with a
+            // 0.0 diagonal entry (3 + 1 = 4 stored Hessian nonzeros).
+            highs.passHessian(q, format: format);
+            expect(highs.hessianNumNz, equals(4));
+            _expectOptimal(highs, -16.25, [1.5, 2.5, 1.0]);
+          }
+        },
+      );
+
+      test('solves concave maximize QP with non-zero offset', () {
+        final highs = _createSolver(silent: true);
+        highs.passModel(
+          colCost: [4.0, 5.0],
+          colLower: colLowerBase,
+          colUpper: colUpperBase,
+          rowLower: rowLowerBase,
+          rowUpper: rowUpperBase,
+          a: aBase,
+          hessian: Matrix.fromDense([
+            [-2.0, -1.0],
+            [-1.0, -2.0],
+          ]),
+          sense: ObjectiveSense.maximize,
+          offset: 10.0,
+        );
+        _expectOptimal(highs, 16.25, [1.5, 2.5]);
+      });
+
+      test('rejects invalid Hessian matrices and non-convex QPs', () {
+        final highs = createBaseLp();
+
+        // Check wiring of checkHessian on both passHessian and passModel.
+        final rowwise = Matrix.fromDense([
+          [2.0, 1.0],
+          [1.0, 2.0],
+        ], format: MatrixFormat.rowwise);
+        expect(() => highs.passHessian(rowwise), throwsArgumentError);
+        expect(
+          () => passBaseModel(highs, hessian: rowwise),
+          throwsArgumentError,
+        );
+        expect(
+          () => highs.passHessian(Matrix.zeros(3, 3)),
+          throwsArgumentError,
+        );
+        expect(
+          () => passBaseModel(highs, hessian: Matrix.zeros(1, 1)),
+          throwsArgumentError,
+        );
+
+        // Asymmetric HessianFormat.square (default) rejected by HiGHS.
+        final asymmetric = Matrix.fromDense([
+          [2.0, 1.0],
+          [0.0, 2.0],
+        ]);
+        expect(
+          () => highs.passHessian(asymmetric),
+          throwsA(isA<HighsException>()),
+        );
+        expect(
+          () => passBaseModel(highs, hessian: asymmetric),
+          throwsA(isA<HighsException>()),
+        );
+
+        // Non-convex (wrong-sign diagonal) fails on run().
+        final badDiag = _createSolver(silent: true);
+        passBaseModel(
+          badDiag,
+          hessian: Matrix.fromDense([
+            [-2.0, 0.0],
+            [0.0, 2.0],
+          ]),
+        );
+        expect(() => badDiag.run(), throwsA(isA<HighsException>()));
+
+        // Indefinite off-diagonal (eigenvalues 3 and -1) fails on run() when
+        // both variables are free in the reduced Hessian.
+        final indefinite = _createSolver(silent: true);
+        indefinite.passModel(
+          colCost: const [-1.0, -1.0],
+          colLower: const [0.0, 0.0],
+          colUpper: const [10.0, 10.0],
+          rowLower: const [],
+          rowUpper: const [],
+          a: Matrix.zeros(0, 2),
+          hessian: Matrix.fromDense([
+            [1.0, 2.0],
+            [2.0, 1.0],
+          ]),
+        );
+        expect(() => indefinite.run(), throwsA(isA<HighsException>()));
+      });
+
+      test('MIQP fails on run() unless solveRelaxation is enabled', () {
+        final highs = _createSolver(silent: true);
+        passBaseModel(
+          highs,
+          hessian: qSquare,
+          integrality: const [VariableType.integer, VariableType.continuous],
+        );
+        expect(() => highs.run(), throwsA(isA<HighsException>()));
+
+        highs.options.advanced.solveRelaxation = true;
+        _expectOptimal(highs, -6.25, [1.5, 2.5]);
+      });
     });
   });
 }

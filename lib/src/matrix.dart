@@ -17,7 +17,7 @@ import 'dart:typed_data';
 import 'util.dart';
 
 /// Immutable sparse matrix in Compressed Sparse Column (CSC) or Compressed
-/// Sparse Row (CSR) format for HiGHS constraint matrices.
+/// Sparse Row (CSR) format for HiGHS constraint and Hessian matrices.
 class Matrix {
   final int rows;
   final int cols;

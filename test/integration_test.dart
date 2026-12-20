@@ -138,6 +138,95 @@ void _expectLpKktInvariants({
   expect(dualObj, closeTo(cx, tol));
 }
 
+/// Verifies primal feasibility, quadratic objective consistency, dual sign
+/// feasibility, complementary slackness, and QP KKT stationarity
+/// (`Q * x + c - A^T * y - z == 0`) for an optimal QP solution.
+void _expectQpKktInvariants({
+  required List<double> colCost,
+  required List<double> colLower,
+  required List<double> colUpper,
+  required List<double> rowLower,
+  required List<double> rowUpper,
+  required List<List<double>> denseA,
+  required List<List<double>> denseQ,
+  required ObjectiveSense sense,
+  required double offset,
+  required double objectiveValue,
+  required Solution sol,
+  double tol = 1e-5,
+}) {
+  final nCol = colCost.length;
+  final nRow = rowLower.length;
+  final x = sol.colValue;
+  final rowVal = sol.rowValue;
+  final colDual = sol.colDual!;
+  final rowDual = sol.rowDual!;
+
+  // Compute Q * x and verify 0.5 * x^T * Q * x + c^T * x + offset == obj.
+  final qx = List<double>.filled(nCol, 0.0);
+  var xtqx = 0.0;
+  var cx = 0.0;
+  for (var i = 0; i < nCol; i++) {
+    var sum = 0.0;
+    for (var j = 0; j < nCol; j++) {
+      sum += denseQ[i][j] * x[j];
+    }
+    qx[i] = sum;
+    xtqx += x[i] * sum;
+    cx += colCost[i] * x[i];
+  }
+  expect(0.5 * xtqx + cx + offset, closeTo(objectiveValue, tol));
+
+  // Primal column bounds and row activity A * x.
+  for (var j = 0; j < nCol; j++) {
+    expect(x[j], greaterThanOrEqualTo(colLower[j] - tol));
+    expect(x[j], lessThanOrEqualTo(colUpper[j] + tol));
+  }
+  for (var i = 0; i < nRow; i++) {
+    var ax = 0.0;
+    for (var j = 0; j < nCol; j++) {
+      ax += denseA[i][j] * x[j];
+    }
+    expect(rowVal[i], closeTo(ax, tol));
+    expect(ax, greaterThanOrEqualTo(rowLower[i] - tol));
+    expect(ax, lessThanOrEqualTo(rowUpper[i] + tol));
+  }
+
+  // QP stationarity: Q * x + c - A^T * y - z == 0.
+  for (var j = 0; j < nCol; j++) {
+    var aty = 0.0;
+    for (var i = 0; i < nRow; i++) {
+      aty += denseA[i][j] * rowDual[i];
+    }
+    expect(qx[j] + colCost[j] - aty - colDual[j], closeTo(0.0, tol));
+  }
+
+  // Dual sign feasibility and complementary slackness.
+  final sign = sense == ObjectiveSense.minimize ? 1.0 : -1.0;
+  for (var i = 0; i < nRow; i++) {
+    final atLower = (rowVal[i] - rowLower[i]).abs() <= tol;
+    final atUpper = (rowVal[i] - rowUpper[i]).abs() <= tol;
+    if (!atLower && !atUpper) {
+      expect(rowDual[i], closeTo(0.0, tol));
+    } else if (atLower && !atUpper) {
+      expect(sign * rowDual[i], greaterThanOrEqualTo(-tol));
+    } else if (atUpper && !atLower) {
+      expect(sign * rowDual[i], lessThanOrEqualTo(tol));
+    }
+  }
+  for (var j = 0; j < nCol; j++) {
+    final atLower = (x[j] - colLower[j]).abs() <= tol;
+    final atUpper = (x[j] - colUpper[j]).abs() <= tol;
+    if (!atLower && !atUpper) {
+      expect(colDual[j], closeTo(0.0, tol));
+    } else if (atLower && !atUpper) {
+      expect(sign * colDual[j], greaterThanOrEqualTo(-tol));
+    } else if (atUpper && !atLower) {
+      expect(sign * colDual[j], lessThanOrEqualTo(tol));
+    }
+  }
+}
+
 /// Canonical model from upstream `call_highs_from_c.c` / `call_highs_from_cpp.cpp`.
 const _canonicalDenseA = [
   [0.0, 1.0],
@@ -2279,6 +2368,345 @@ void main() {
           expect(sRaw.objectiveValue, closeTo(sWrap.objectiveValue, 1e-4));
           _expectIntegral(sRaw.solution.colValue);
         });
+      });
+    });
+
+    group('quadratic programming', () {
+      // Upstream call_highs_from_c.c `minimal_api_qp`:
+      //   min  -x1 + 0.5 * (2*x0^2 - 2*x0*x2 + 0.2*x1^2 + 2*x2^2)
+      //   s.t. x0 + x1 + x2 >= 1, x >= 0
+      // Optimal: x = [0, 5, 0], obj = -2.5.
+      const minQpCost = [0.0, -1.0, 0.0];
+      const minQpColLower = [0.0, 0.0, 0.0];
+      const minQpColUpper = [double.infinity, double.infinity, double.infinity];
+      const minQpRowLower = [1.0];
+      const minQpRowUpper = [double.infinity];
+      const minQpDenseA = [
+        [1.0, 1.0, 1.0],
+      ];
+      const minQpDenseQ = [
+        [2.0, 0.0, -1.0],
+        [0.0, 0.2, 0.0],
+        [-1.0, 0.0, 2.0],
+      ];
+      const minQpTriQ = [
+        [2.0, 0.0, 0.0],
+        [0.0, 0.2, 0.0],
+        [-1.0, 0.0, 2.0],
+      ];
+
+      // HiGHS applies 1e-7 diagonal regularization to QP Hessians by default
+      // (e.g., 1 / (0.2 + 1e-7) = 4.9999975), so QP checks use 1e-5 tolerance.
+      const qpTol = 1e-5;
+
+      test('call_highs_from_c minimal_api_qp in square and triangular formats '
+          'with raw Highs_qpCall and Highs_passModel parity', () {
+        final a = Matrix.fromDense(minQpDenseA);
+        final qSquare = Matrix.fromDense(minQpDenseQ);
+        final qTri = Matrix.fromDense(minQpTriQ);
+
+        // High-level default (HessianFormat.square) and triangular.
+        for (final (q, format) in [
+          (qSquare, HessianFormat.square),
+          (qTri, HessianFormat.triangular),
+        ]) {
+          final highs = _createSolver();
+          highs.passModel(
+            colCost: minQpCost,
+            colLower: minQpColLower,
+            colUpper: minQpColUpper,
+            rowLower: minQpRowLower,
+            rowUpper: minQpRowUpper,
+            a: a,
+            hessian: q,
+            hessianFormat: format,
+          );
+          expect(highs.hessianNumNz, equals(4));
+          expect(highs.run(), equals(ModelStatus.optimal));
+          expect(highs.objectiveValue, closeTo(-2.5, qpTol));
+          final sol = highs.solution;
+          _expectVectorCloseTo(sol.colValue, [0.0, 5.0, 0.0], tol: qpTol);
+          _expectVectorCloseTo(sol.rowValue, [5.0], tol: qpTol);
+          _expectVectorCloseTo(sol.colDual!, [0.0, 0.0, 0.0], tol: qpTol);
+          _expectVectorCloseTo(sol.rowDual!, [0.0], tol: qpTol);
+        }
+
+        // Raw Highs_qpCall and Highs_passModel FFI parity.
+        using((arena) {
+          final colCostPtr = arena<ffi.Double>(3)
+            ..asTypedList(3).setAll(0, minQpCost);
+          final colLowerPtr = arena<ffi.Double>(3)
+            ..asTypedList(3).setAll(0, minQpColLower);
+          final colUpperPtr = arena<ffi.Double>(3)
+            ..asTypedList(3).setAll(0, minQpColUpper);
+          final rowLowerPtr = arena<ffi.Double>(1)
+            ..asTypedList(1).setAll(0, minQpRowLower);
+          final rowUpperPtr = arena<ffi.Double>(1)
+            ..asTypedList(1).setAll(0, minQpRowUpper);
+          final aStartPtr = arena<HighsInt>(a.start.length);
+          for (var i = 0; i < a.start.length; i++) {
+            aStartPtr[i] = a.start[i];
+          }
+          final aIndexPtr = arena<HighsInt>(a.index.length);
+          for (var i = 0; i < a.index.length; i++) {
+            aIndexPtr[i] = a.index[i];
+          }
+          final aValuePtr = arena<ffi.Double>(a.value.length)
+            ..asTypedList(a.value.length).setAll(0, a.value);
+          final qStartPtr = arena<HighsInt>(qTri.start.length);
+          for (var i = 0; i < qTri.start.length; i++) {
+            qStartPtr[i] = qTri.start[i];
+          }
+          final qIndexPtr = arena<HighsInt>(qTri.index.length);
+          for (var i = 0; i < qTri.index.length; i++) {
+            qIndexPtr[i] = qTri.index[i];
+          }
+          final qValuePtr = arena<ffi.Double>(qTri.value.length)
+            ..asTypedList(qTri.value.length).setAll(0, qTri.value);
+
+          final colValuePtr = arena<ffi.Double>(3);
+          final colDualPtr = arena<ffi.Double>(3);
+          final rowValuePtr = arena<ffi.Double>(1);
+          final rowDualPtr = arena<ffi.Double>(1);
+          final colBasisPtr = arena<HighsInt>(3);
+          final rowBasisPtr = arena<HighsInt>(1);
+          final modelStatusPtr = arena<HighsInt>();
+
+          final qpStatus = Highs_qpCall(
+            3,
+            1,
+            a.nnz,
+            qTri.nnz,
+            kHighsMatrixFormatColwise,
+            kHighsHessianFormatTriangular,
+            kHighsObjSenseMinimize,
+            0.0,
+            colCostPtr,
+            colLowerPtr,
+            colUpperPtr,
+            rowLowerPtr,
+            rowUpperPtr,
+            aStartPtr,
+            aIndexPtr,
+            aValuePtr,
+            qStartPtr,
+            qIndexPtr,
+            qValuePtr,
+            colValuePtr,
+            colDualPtr,
+            rowValuePtr,
+            rowDualPtr,
+            colBasisPtr,
+            rowBasisPtr,
+            modelStatusPtr,
+          );
+          expect(qpStatus, equals(kHighsStatusOk));
+          expect(
+            ModelStatus.fromValue(modelStatusPtr.value),
+            equals(ModelStatus.optimal),
+          );
+          _expectVectorCloseTo(colValuePtr.asTypedList(3), [
+            0.0,
+            5.0,
+            0.0,
+          ], tol: qpTol);
+          _expectVectorCloseTo(rowValuePtr.asTypedList(1), [5.0], tol: qpTol);
+          _expectVectorCloseTo(colDualPtr.asTypedList(3), [
+            0.0,
+            0.0,
+            0.0,
+          ], tol: qpTol);
+          _expectVectorCloseTo(rowDualPtr.asTypedList(1), [0.0], tol: qpTol);
+
+          final rawSolver = _createSolver();
+          final passStatus = Highs_passModel(
+            rawSolver.pointer,
+            3,
+            1,
+            a.nnz,
+            qTri.nnz,
+            kHighsMatrixFormatColwise,
+            kHighsHessianFormatTriangular,
+            kHighsObjSenseMinimize,
+            0.0,
+            colCostPtr,
+            colLowerPtr,
+            colUpperPtr,
+            rowLowerPtr,
+            rowUpperPtr,
+            aStartPtr,
+            aIndexPtr,
+            aValuePtr,
+            qStartPtr,
+            qIndexPtr,
+            qValuePtr,
+            ffi.nullptr,
+          );
+          expect(passStatus, equals(kHighsStatusOk));
+          expect(rawSolver.hessianNumNz, equals(4));
+          expect(rawSolver.run(), equals(ModelStatus.optimal));
+          expect(rawSolver.objectiveValue, closeTo(-2.5, qpTol));
+          _expectVectorCloseTo(rawSolver.solution.colValue, [
+            0.0,
+            5.0,
+            0.0,
+          ], tol: qpTol);
+        });
+      });
+
+      test('call_highs_from_python test-semi-definite0', () {
+        // min  x0 + x1 + 2*x2 + 0.5 * (2*x0^2 - 2*x0*x2 + x2^2)
+        // s.t. x0 + x1 + x2 >= 2, x >= 0
+        // Optimal: x = [0, 2, 0], obj = 2.0, colDual = [0, 0, 1],
+        // rowDual = [1.0], hessianNumNz = 4 (includes inserted 0.0 at (1, 1)).
+        final highs = _createSolver();
+        highs.passModel(
+          colCost: const [1.0, 1.0, 2.0],
+          colLower: const [0.0, 0.0, 0.0],
+          colUpper: const [double.infinity, double.infinity, double.infinity],
+          rowLower: const [2.0],
+          rowUpper: const [double.infinity],
+          a: Matrix.fromDense(minQpDenseA),
+          hessian: Matrix.fromDense(const [
+            [2.0, 0.0, -1.0],
+            [0.0, 0.0, 0.0],
+            [-1.0, 0.0, 1.0],
+          ]),
+        );
+        expect(highs.hessianNumNz, equals(4));
+        expect(highs.run(), equals(ModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(2.0, _tol));
+
+        final sol = highs.solution;
+        _expectVectorCloseTo(sol.colValue, [0.0, 2.0, 0.0]);
+        _expectVectorCloseTo(sol.rowValue, [2.0]);
+        _expectVectorCloseTo(sol.colDual!, [0.0, 0.0, 1.0]);
+        _expectVectorCloseTo(sol.rowDual!, [1.0]);
+      });
+
+      test('QP KKT stationarity and complementary slackness invariants', () {
+        final cases =
+            <
+              ({
+                String name,
+                List<double> colCost,
+                List<double> colLower,
+                List<double> colUpper,
+                List<double> rowLower,
+                List<double> rowUpper,
+                List<List<double>> denseA,
+                List<List<double>> denseQ,
+                ObjectiveSense sense,
+                double offset,
+                double expectedObj,
+                List<double> expectedX,
+              })
+            >[
+              (
+                name: 'minimal_api_qp',
+                colCost: minQpCost,
+                colLower: minQpColLower,
+                colUpper: minQpColUpper,
+                rowLower: minQpRowLower,
+                rowUpper: minQpRowUpper,
+                denseA: minQpDenseA,
+                denseQ: minQpDenseQ,
+                sense: ObjectiveSense.minimize,
+                offset: 0.0,
+                expectedObj: -2.5,
+                expectedX: [0.0, 5.0, 0.0],
+              ),
+              (
+                name: 'test-semi-definite0',
+                colCost: [1.0, 1.0, 2.0],
+                colLower: [0.0, 0.0, 0.0],
+                colUpper: [double.infinity, double.infinity, double.infinity],
+                rowLower: [2.0],
+                rowUpper: [double.infinity],
+                denseA: minQpDenseA,
+                denseQ: [
+                  [2.0, 0.0, -1.0],
+                  [0.0, 0.0, 0.0],
+                  [-1.0, 0.0, 1.0],
+                ],
+                sense: ObjectiveSense.minimize,
+                offset: 0.0,
+                expectedObj: 2.0,
+                expectedX: [0.0, 2.0, 0.0],
+              ),
+              (
+                name: 'equality-constrained coupled QP',
+                // min 0.5*(4*x0^2 + 2*x0*x1 + 2*x1^2) + x0 + x1
+                // s.t. x0 + x1 == 1, x >= 0 -> x = [0.25, 0.75], obj = 1.875.
+                colCost: [1.0, 1.0],
+                colLower: [0.0, 0.0],
+                colUpper: [double.infinity, double.infinity],
+                rowLower: [1.0],
+                rowUpper: [1.0],
+                denseA: [
+                  [1.0, 1.0],
+                ],
+                denseQ: [
+                  [4.0, 1.0],
+                  [1.0, 2.0],
+                ],
+                sense: ObjectiveSense.minimize,
+                offset: 0.0,
+                expectedObj: 1.875,
+                expectedX: [0.25, 0.75],
+              ),
+              (
+                name: 'concave maximize QP with offset',
+                colCost: [4.0, 5.0],
+                colLower: [0.0, 0.0],
+                colUpper: [double.infinity, double.infinity],
+                rowLower: [4.0],
+                rowUpper: [double.infinity],
+                denseA: [
+                  [1.0, 1.0],
+                ],
+                denseQ: [
+                  [-2.0, -1.0],
+                  [-1.0, -2.0],
+                ],
+                sense: ObjectiveSense.maximize,
+                offset: 10.0,
+                expectedObj: 16.25,
+                expectedX: [1.5, 2.5],
+              ),
+            ];
+
+        for (final c in cases) {
+          final highs = _createSolver();
+          highs.passModel(
+            colCost: c.colCost,
+            colLower: c.colLower,
+            colUpper: c.colUpper,
+            rowLower: c.rowLower,
+            rowUpper: c.rowUpper,
+            a: Matrix.fromDense(c.denseA),
+            hessian: Matrix.fromDense(c.denseQ),
+            sense: c.sense,
+            offset: c.offset,
+          );
+          expect(highs.run(), equals(ModelStatus.optimal), reason: c.name);
+          expect(highs.objectiveValue, closeTo(c.expectedObj, qpTol));
+          final sol = highs.solution;
+          _expectVectorCloseTo(sol.colValue, c.expectedX, tol: qpTol);
+          _expectQpKktInvariants(
+            colCost: c.colCost,
+            colLower: c.colLower,
+            colUpper: c.colUpper,
+            rowLower: c.rowLower,
+            rowUpper: c.rowUpper,
+            denseA: c.denseA,
+            denseQ: c.denseQ,
+            sense: c.sense,
+            offset: c.offset,
+            objectiveValue: highs.objectiveValue,
+            sol: sol,
+          );
+        }
       });
     });
   });

@@ -227,6 +227,22 @@ enum MatrixFormat {
   const MatrixFormat(this.value);
 }
 
+/// Storage format for a quadratic objective Hessian matrix `Q`.
+///
+/// [triangular] expects lower-triangular CSC storage (`row >= col`); any
+/// upper-triangular entries are transposed and added to the lower triangle by
+/// HiGHS with a warning. [square] expects a full symmetric CSC matrix, which
+/// HiGHS converts to lower-triangular form internally and rejects with a
+/// [HighsException] if any off-diagonal asymmetry exceeds `1e-10`.
+enum HessianFormat {
+  triangular(kHighsHessianFormatTriangular),
+  square(kHighsHessianFormatSquare);
+
+  final int value;
+
+  const HessianFormat(this.value);
+}
+
 enum SolutionStatus implements NativeEnum {
   none(kHighsSolutionStatusNone),
   infeasible(kHighsSolutionStatusInfeasible),
@@ -399,12 +415,12 @@ ffi.Pointer<HighsInt> copyIntList(ffi.Allocator allocator, List<int> list) {
 }
 
 /// Allocates and copies a [List<NativeEnum>] to native [HighsInt] array memory
-/// using [allocator].
+/// using [allocator], returning `nullptr` when [list] is `null` or empty.
 ffi.Pointer<HighsInt> copyEnumList(
   ffi.Allocator allocator,
-  List<NativeEnum> list,
+  List<NativeEnum>? list,
 ) {
-  if (list.isEmpty) return ffi.nullptr;
+  if (list == null || list.isEmpty) return ffi.nullptr;
   final ptr = allocator<HighsInt>(list.length);
   for (var i = 0; i < list.length; i++) {
     ptr[i] = list[i].value;
@@ -448,6 +464,44 @@ void checkAddMatrix(
   }
 }
 
+/// Validates a quadratic objective Hessian matrix [hessian] against column
+/// count [numCol].
+///
+/// [hessian] must use [MatrixFormat.colwise] (CSC) storage and be square. When
+/// [allowSmaller] is true, `hessian.cols` may be at most [numCol]; otherwise it
+/// must equal [numCol].
+void checkHessian(Matrix hessian, int numCol, {bool allowSmaller = false}) {
+  if (hessian.format != MatrixFormat.colwise) {
+    throw ArgumentError.value(
+      hessian.format,
+      'hessian.format',
+      'Hessian matrix must be colwise (CSC).',
+    );
+  }
+  if (hessian.rows != hessian.cols) {
+    throw ArgumentError.value(
+      '${hessian.rows}x${hessian.cols}',
+      'hessian',
+      'Hessian matrix must be square.',
+    );
+  }
+  if (allowSmaller) {
+    if (hessian.cols > numCol) {
+      throw ArgumentError.value(
+        hessian.cols,
+        'hessian.cols',
+        'Hessian dimension must not exceed numCol ($numCol).',
+      );
+    }
+  } else if (hessian.cols != numCol) {
+    throw ArgumentError.value(
+      hessian.cols,
+      'hessian.cols',
+      'Hessian dimension must equal numCol ($numCol).',
+    );
+  }
+}
+
 /// Copies an optional sparse [Matrix] into [arena], returning zero and null
 /// pointers when [a] is null or empty.
 (
@@ -466,6 +520,56 @@ copyOptionalMatrix(Arena arena, Matrix? a) {
     copyIntList(arena, a.index),
     copyDoubleList(arena, a.value),
   );
+}
+
+/// Copies an optional CSC Hessian [Matrix] into [arena], sorting any column
+/// whose row indices are not already strictly ascending.
+///
+/// HiGHS `completeHessianDiagonal` requires each lower-triangular column's
+/// diagonal entry to appear first; sorting column slices avoids double-counting
+/// misplaced diagonal entries from unsorted `Matrix.fromCsc` inputs.
+(
+  int nnz,
+  ffi.Pointer<HighsInt> starts,
+  ffi.Pointer<HighsInt> index,
+  ffi.Pointer<ffi.Double> value,
+)
+copyOptionalHessian(Arena arena, Matrix? hessian) {
+  if (hessian == null || hessian.nnz == 0) {
+    return (0, ffi.nullptr, ffi.nullptr, ffi.nullptr);
+  }
+  final start = hessian.start;
+  final index = hessian.index;
+  final value = hessian.value;
+  var sorted = true;
+  for (var col = 0; col < hessian.cols && sorted; col++) {
+    final begin = start[col];
+    final end = start[col + 1];
+    for (var k = begin + 1; k < end; k++) {
+      if (index[k] <= index[k - 1]) {
+        sorted = false;
+        break;
+      }
+    }
+  }
+  if (sorted) return copyOptionalMatrix(arena, hessian);
+
+  final nnz = hessian.nnz;
+  final startsPtr = copyIntList(arena, start);
+  final indexPtr = arena<HighsInt>(nnz);
+  final valuePtr = arena<ffi.Double>(nnz);
+  for (var col = 0; col < hessian.cols; col++) {
+    final begin = start[col];
+    final end = start[col + 1];
+    final entries = [
+      for (var k = begin; k < end; k++) (index: index[k], value: value[k]),
+    ]..sort((a, b) => a.index.compareTo(b.index));
+    for (var i = 0; i < entries.length; i++) {
+      indexPtr[begin + i] = entries[i].index;
+      valuePtr[begin + i] = entries[i].value;
+    }
+  }
+  return (nnz, startsPtr, indexPtr, valuePtr);
 }
 
 /// Throws a [RangeError] if [index] is outside `[0, dim)`.
