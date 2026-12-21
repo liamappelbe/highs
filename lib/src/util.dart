@@ -14,25 +14,16 @@
 
 import 'dart:convert';
 import 'dart:ffi' as ffi;
+import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
 import 'highs_bindings.g.dart';
 import 'matrix.dart';
+import 'types.dart';
 
 const int _minInt32 = -0x80000000;
 const int _maxInt32 = 0x7fffffff;
-
-/// Exception thrown when a HiGHS API call fails.
-class HighsException implements Exception {
-  final int status;
-  final String message;
-
-  HighsException(this.status, this.message);
-
-  @override
-  String toString() => 'HighsException: $message (status $status)';
-}
 
 /// Throws a [HighsException] if [status] is neither [kHighsStatusOk] nor
 /// [kHighsStatusWarning].
@@ -147,181 +138,32 @@ int? lookupIndexByName(
   });
 }
 
-abstract interface class NativeEnum {
-  int get value;
-}
+final Type _unmodifiableFloat64ListType = Float64List(0)
+    .asUnmodifiableView()
+    .runtimeType;
 
-T _enumFromValue<T extends NativeEnum>(List<T> values, int value, String name) {
-  for (final e in values) {
-    if (e.value == value) return e;
-  }
-  throw ArgumentError.value(value, 'value', 'Unknown $name');
-}
-
-enum ModelStatus implements NativeEnum {
-  notSet(kHighsModelStatusNotset),
-  loadError(kHighsModelStatusLoadError),
-  modelError(kHighsModelStatusModelError),
-  presolveError(kHighsModelStatusPresolveError),
-  solveError(kHighsModelStatusSolveError),
-  postsolveError(kHighsModelStatusPostsolveError),
-  modelEmpty(kHighsModelStatusModelEmpty),
-  optimal(kHighsModelStatusOptimal),
-  infeasible(kHighsModelStatusInfeasible),
-  unboundedOrInfeasible(kHighsModelStatusUnboundedOrInfeasible),
-  unbounded(kHighsModelStatusUnbounded),
-  objectiveBound(kHighsModelStatusObjectiveBound),
-  objectiveTarget(kHighsModelStatusObjectiveTarget),
-  timeLimit(kHighsModelStatusTimeLimit),
-  iterationLimit(kHighsModelStatusIterationLimit),
-  unknown(kHighsModelStatusUnknown),
-  solutionLimit(kHighsModelStatusSolutionLimit),
-  interrupt(kHighsModelStatusInterrupt),
-  memoryLimit(kHighsModelStatusMemoryLimit),
-  highsInterrupt(kHighsModelStatusHighsInterrupt);
-
-  @override
-  final int value;
-
-  const ModelStatus(this.value);
-
-  static ModelStatus fromValue(int value) =>
-      _enumFromValue(values, value, 'ModelStatus');
-}
-
-enum ObjectiveSense implements NativeEnum {
-  minimize(kHighsObjSenseMinimize),
-  maximize(kHighsObjSenseMaximize);
-
-  @override
-  final int value;
-
-  const ObjectiveSense(this.value);
-
-  static ObjectiveSense fromValue(int value) =>
-      _enumFromValue(values, value, 'ObjectiveSense');
-}
-
-enum VariableType implements NativeEnum {
-  continuous(kHighsVarTypeContinuous),
-  integer(kHighsVarTypeInteger),
-  semiContinuous(kHighsVarTypeSemiContinuous),
-  semiInteger(kHighsVarTypeSemiInteger),
-  implicitInteger(kHighsVarTypeImplicitInteger);
-
-  @override
-  final int value;
-
-  const VariableType(this.value);
-
-  static VariableType fromValue(int value) =>
-      _enumFromValue(values, value, 'VariableType');
-}
-
-enum MatrixFormat {
-  colwise(kHighsMatrixFormatColwise),
-  rowwise(kHighsMatrixFormatRowwise);
-
-  final int value;
-
-  const MatrixFormat(this.value);
-}
-
-/// Storage format for a quadratic objective Hessian matrix `Q`.
-///
-/// [triangular] expects lower-triangular CSC storage (`row >= col`); any
-/// upper-triangular entries are transposed and added to the lower triangle by
-/// HiGHS with a warning. [square] expects a full symmetric CSC matrix, which
-/// HiGHS converts to lower-triangular form internally and rejects with a
-/// [HighsException] if any off-diagonal asymmetry exceeds `1e-10`.
-enum HessianFormat {
-  triangular(kHighsHessianFormatTriangular),
-  square(kHighsHessianFormatSquare);
-
-  final int value;
-
-  const HessianFormat(this.value);
-}
-
-enum SolutionStatus implements NativeEnum {
-  none(kHighsSolutionStatusNone),
-  infeasible(kHighsSolutionStatusInfeasible),
-  feasible(kHighsSolutionStatusFeasible);
-
-  @override
-  final int value;
-
-  const SolutionStatus(this.value);
-
-  static SolutionStatus fromValue(int value) =>
-      _enumFromValue(values, value, 'SolutionStatus');
-}
-
-enum BasisStatus implements NativeEnum {
-  lower(kHighsBasisStatusLower),
-  basic(kHighsBasisStatusBasic),
-  upper(kHighsBasisStatusUpper),
-  zero(kHighsBasisStatusZero),
-  nonbasic(kHighsBasisStatusNonbasic);
-
-  @override
-  final int value;
-
-  const BasisStatus(this.value);
-
-  static BasisStatus fromValue(int value) =>
-      _enumFromValue(values, value, 'BasisStatus');
-}
-
-/// Which bound(s) of a column or row participate in an irreducible
-/// inconsistent subsystem (IIS).
-///
-/// [free] indicates a column or row whose own bounds are not needed for the
-/// conflict (for example, a column that appears with nonzero coefficients in
-/// conflicting rows). [lower], [upper], and [boxed] indicate that the lower,
-/// upper, or both bounds participate in the conflict.
-enum IisBoundStatus implements NativeEnum {
-  free(kHighsIisBoundFree),
-  lower(kHighsIisBoundLower),
-  upper(kHighsIisBoundUpper),
-  boxed(kHighsIisBoundBoxed);
-
-  @override
-  final int value;
-
-  const IisBoundStatus(this.value);
-
-  static IisBoundStatus fromValue(int value) =>
-      _enumFromValue(values, value, 'IisBoundStatus');
-}
-
-/// Conflict classification for a column or row returned by IIS analysis.
-///
-/// [notInConflict] marks an element proven not to belong to the conflict,
-/// [maybeInConflict] marks an element whose conflict membership was not
-/// resolved (for example under the light IIS strategy or on a time limit), and
-/// [inConflict] marks an element belonging to the IIS.
-enum IisStatus implements NativeEnum {
-  notInConflict(kHighsIisStatusNotInConflict),
-  maybeInConflict(kHighsIisStatusMaybeInConflict),
-  inConflict(kHighsIisStatusInConflict);
-
-  @override
-  final int value;
-
-  const IisStatus(this.value);
-
-  static IisStatus fromValue(int value) =>
-      _enumFromValue(values, value, 'IisStatus');
-}
+/// Returns an unmodifiable [Float64List] view over [list], avoiding a copy
+/// when [list] is already an unmodifiable [Float64List] view.
+Float64List toUnmodifiableFloat64List(List<double> list) =>
+    list.runtimeType == _unmodifiableFloat64ListType
+    ? list as Float64List
+    : Float64List.fromList(list).asUnmodifiableView();
 
 /// Throws an [ArgumentError] if [actual] does not equal [expected].
-void checkLength(int actual, int expected, String name) {
+void checkLength(
+  int actual,
+  int expected,
+  String name, [
+  String? expectedLabel,
+]) {
   if (actual != expected) {
+    final target = expectedLabel != null
+        ? '$expectedLabel ($expected)'
+        : '$expected';
     throw ArgumentError.value(
       actual,
       name,
-      'Length ($actual) must match expected dimension ($expected).',
+      'Length ($actual) must match $target.',
     );
   }
 }
@@ -347,6 +189,17 @@ void checkFinite(double value, String name) {
   }
 }
 
+/// Throws an [ArgumentError] if [value] is not finite or is negative.
+void checkNonNegativeFinite(double value, String name) {
+  if (!value.isFinite || value < 0.0) {
+    throw ArgumentError.value(
+      value,
+      name,
+      'Value must be finite and non-negative.',
+    );
+  }
+}
+
 /// Throws an [ArgumentError] if any element of [list] is not finite.
 void checkFiniteList(List<double> list, String name) {
   for (var i = 0; i < list.length; i++) {
@@ -356,9 +209,8 @@ void checkFiniteList(List<double> list, String name) {
 
 /// Throws an [ArgumentError] if [value] is NaN or positive infinity.
 ///
-/// Negative values (including `-double.infinity`) disable the corresponding
-/// feature (such as a relaxation penalty or lexicographic tolerance); finite
-/// non-negative values set the active value.
+/// Negative values (including `-double.infinity`) disable relaxing the
+/// corresponding bound; finite non-negative values set the penalty weight.
 void checkPenalty(double value, String name) {
   if (value.isNaN || value == double.infinity) {
     throw ArgumentError.value(
@@ -375,6 +227,21 @@ void checkPenaltyList(List<double> list, String name) {
   for (var i = 0; i < list.length; i++) {
     checkPenalty(list[i], '$name[$i]');
   }
+}
+
+/// Validates [lower] and [upper] bound lists against [count] and checks for
+/// NaN entries and 32-bit `HighsInt` range.
+void checkBounds(
+  List<double> lower,
+  List<double> upper,
+  int count,
+  String countName,
+) {
+  checkLength(lower.length, count, 'lower');
+  checkLength(upper.length, count, 'upper');
+  checkInt32(count, countName);
+  checkNoNaN(lower, 'lower');
+  checkNoNaN(upper, 'upper');
 }
 
 /// Allocates and copies [list] to native `double` array memory using
@@ -401,7 +268,7 @@ ffi.Pointer<HighsInt> allocIntList(ffi.Allocator allocator, int count) =>
 
 /// Reads [count] native [HighsInt] values from [ptr] and decodes each via
 /// [fromValue].
-List<T> readEnumList<T extends NativeEnum>(
+List<T> readEnumList<T>(
   ffi.Pointer<HighsInt> ptr,
   int count,
   T Function(int) fromValue,
@@ -420,16 +287,18 @@ ffi.Pointer<HighsInt> copyIntList(ffi.Allocator allocator, List<int> list) {
   return ptr;
 }
 
-/// Allocates and copies a [List<NativeEnum>] to native [HighsInt] array memory
-/// using [allocator], returning `nullptr` when [list] is `null` or empty.
-ffi.Pointer<HighsInt> copyEnumList(
+/// Allocates and copies a list of enum values to native [HighsInt] array
+/// memory using [allocator] and [valueOf], returning `nullptr` when [list] is
+/// `null` or empty.
+ffi.Pointer<HighsInt> copyEnumList<T>(
   ffi.Allocator allocator,
-  List<NativeEnum>? list,
+  List<T>? list,
+  int Function(T) valueOf,
 ) {
   if (list == null || list.isEmpty) return ffi.nullptr;
   final ptr = allocator<HighsInt>(list.length);
   for (var i = 0; i < list.length; i++) {
-    ptr[i] = list[i].value;
+    ptr[i] = valueOf(list[i]);
   }
   return ptr;
 }
@@ -440,9 +309,9 @@ void checkAddMatrix(
   Matrix? a, {
   required MatrixFormat expectedFormat,
   required int expectedRows,
-  required String expectedRowsLabel,
+  String? expectedRowsLabel,
   required int expectedCols,
-  required String expectedColsLabel,
+  String? expectedColsLabel,
 }) {
   if (a == null) return;
   if (a.format != expectedFormat) {
@@ -452,22 +321,8 @@ void checkAddMatrix(
       'Matrix format must be $expectedFormat.',
     );
   }
-  if (a.rows != expectedRows) {
-    throw ArgumentError.value(
-      a.rows,
-      'a.rows',
-      'Matrix row count (${a.rows}) must equal '
-          '$expectedRowsLabel ($expectedRows).',
-    );
-  }
-  if (a.cols != expectedCols) {
-    throw ArgumentError.value(
-      a.cols,
-      'a.cols',
-      'Matrix column count (${a.cols}) must equal '
-          '$expectedColsLabel ($expectedCols).',
-    );
-  }
+  checkLength(a.rows, expectedRows, 'a.rows', expectedRowsLabel);
+  checkLength(a.cols, expectedCols, 'a.cols', expectedColsLabel);
 }
 
 /// Validates a quadratic objective Hessian matrix [hessian] against column
@@ -499,12 +354,8 @@ void checkHessian(Matrix hessian, int numCol, {bool allowSmaller = false}) {
         'Hessian dimension must not exceed numCol ($numCol).',
       );
     }
-  } else if (hessian.cols != numCol) {
-    throw ArgumentError.value(
-      hessian.cols,
-      'hessian.cols',
-      'Hessian dimension must equal numCol ($numCol).',
-    );
+  } else {
+    checkLength(hessian.cols, numCol, 'hessian.cols');
   }
 }
 
@@ -604,6 +455,8 @@ void checkIndexSet(List<int> indices, int dim, String name) {
 
 /// Validates sparse entry [indices] and [values] against dimension [dim],
 /// copies them into an [Arena], and invokes [fn].
+///
+/// When [skipEmpty] is true and [indices] is empty, [fn] is not invoked.
 void withSparseEntry(
   List<int> indices,
   List<double> values,
@@ -613,12 +466,15 @@ void withSparseEntry(
     ffi.Pointer<HighsInt> indexPtr,
     ffi.Pointer<ffi.Double> valuePtr,
   )
-  fn,
-) {
+  fn, {
+  String indicesName = 'indices',
+  bool skipEmpty = false,
+}) {
   final nnz = indices.length;
   checkLength(values.length, nnz, 'values');
-  checkIndexSet(indices, dim, 'indices');
+  checkIndexSet(indices, dim, indicesName);
   checkFiniteList(values, 'values');
+  if (skipEmpty && nnz == 0) return;
   using((arena) {
     final indexPtr = copyIntList(arena, indices);
     final valuePtr = copyDoubleList(arena, values);
@@ -682,10 +538,7 @@ void withBatchBoundsAndMatrix({
   required List<double> upper,
   required Matrix? a,
   required MatrixFormat expectedFormat,
-  required int expectedRows,
-  required String expectedRowsLabel,
-  required int expectedCols,
-  required String expectedColsLabel,
+  required int otherDim,
   required void Function(
     Arena arena,
     ffi.Pointer<ffi.Double> lowerPtr,
@@ -697,18 +550,15 @@ void withBatchBoundsAndMatrix({
   )
   fn,
 }) {
-  checkLength(lower.length, count, 'lower');
-  checkLength(upper.length, count, 'upper');
-  checkInt32(count, countName);
-  checkNoNaN(lower, 'lower');
-  checkNoNaN(upper, 'upper');
+  checkBounds(lower, upper, count, countName);
+  final isColwise = expectedFormat == MatrixFormat.colwise;
   checkAddMatrix(
     a,
     expectedFormat: expectedFormat,
-    expectedRows: expectedRows,
-    expectedRowsLabel: expectedRowsLabel,
-    expectedCols: expectedCols,
-    expectedColsLabel: expectedColsLabel,
+    expectedRows: isColwise ? otherDim : count,
+    expectedRowsLabel: isColwise ? 'numRow' : countName,
+    expectedCols: isColwise ? count : otherDim,
+    expectedColsLabel: isColwise ? countName : 'numCol',
   );
   using((arena) {
     final lowerPtr = copyDoubleList(arena, lower);

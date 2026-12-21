@@ -13,36 +13,14 @@
 // limitations under the License.
 
 import 'dart:ffi' as ffi;
+import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 import 'package:highs/highs.dart';
 import 'package:highs/src/util.dart';
 import 'package:test/test.dart';
 
-void _expectEnumRoundTrip<T extends Enum>(
-  List<T> values,
-  int Function(T) getValue,
-  T Function(int) fromValue,
-) {
-  for (final e in values) {
-    expect(fromValue(getValue(e)), equals(e));
-  }
-  expect(() => fromValue(9999), throwsArgumentError);
-  expect(() => fromValue(-9999), throwsArgumentError);
-}
-
 void main() {
-  group('HighsException', () {
-    test('toString includes message and status', () {
-      final ex = HighsException(kHighsStatusError, 'solve failed');
-      expect(ex.status, equals(kHighsStatusError));
-      expect(ex.message, equals('solve failed'));
-      expect(ex.toString(), contains('HighsException'));
-      expect(ex.toString(), contains('solve failed'));
-      expect(ex.toString(), contains('$kHighsStatusError'));
-    });
-  });
-
   group('checkStatus', () {
     test('allows kHighsStatusOk and kHighsStatusWarning', () {
       expect(() => checkStatus(kHighsStatusOk, 'Highs_run'), returnsNormally);
@@ -252,84 +230,23 @@ void main() {
     });
   });
 
-  group('Enums', () {
-    test('ModelStatus round-trips and rejects invalid values', () {
-      expect(ModelStatus.values, hasLength(20));
-      expect(ModelStatus.notSet.value, equals(kHighsModelStatusNotset));
-      _expectEnumRoundTrip(
-        ModelStatus.values,
-        (e) => e.value,
-        ModelStatus.fromValue,
-      );
-    });
+  group('toUnmodifiableFloat64List', () {
+    test(
+      'wraps mutable list in unmodifiable view and reuses existing view',
+      () {
+        final src = [1.0, 2.5];
+        final view = toUnmodifiableFloat64List(src);
+        src[0] = 9.0;
+        expect(view, equals([1.0, 2.5]));
+        expect(() => view[0] = 3.0, throwsUnsupportedError);
 
-    test('ObjectiveSense round-trips and rejects invalid values', () {
-      _expectEnumRoundTrip(
-        ObjectiveSense.values,
-        (e) => e.value,
-        ObjectiveSense.fromValue,
-      );
-    });
-
-    test('VariableType round-trips and rejects invalid values', () {
-      _expectEnumRoundTrip(
-        VariableType.values,
-        (e) => e.value,
-        VariableType.fromValue,
-      );
-    });
-
-    test('SolutionStatus round-trips and rejects invalid values', () {
-      _expectEnumRoundTrip(
-        SolutionStatus.values,
-        (e) => e.value,
-        SolutionStatus.fromValue,
-      );
-    });
-
-    test('BasisStatus round-trips and rejects invalid values', () {
-      expect(BasisStatus.values, hasLength(5));
-      expect(BasisStatus.lower.value, equals(kHighsBasisStatusLower));
-      _expectEnumRoundTrip(
-        BasisStatus.values,
-        (e) => e.value,
-        BasisStatus.fromValue,
-      );
-    });
-
-    test('IisBoundStatus round-trips and rejects invalid values', () {
-      expect(IisBoundStatus.values, hasLength(4));
-      expect(IisBoundStatus.free.value, equals(kHighsIisBoundFree));
-      expect(IisBoundStatus.boxed.value, equals(kHighsIisBoundBoxed));
-      _expectEnumRoundTrip(
-        IisBoundStatus.values,
-        (e) => e.value,
-        IisBoundStatus.fromValue,
-      );
-    });
-
-    test('IisStatus round-trips and rejects invalid values', () {
-      expect(IisStatus.values, hasLength(3));
-      expect(
-        IisStatus.notInConflict.value,
-        equals(kHighsIisStatusNotInConflict),
-      );
-      expect(IisStatus.inConflict.value, equals(kHighsIisStatusInConflict));
-      _expectEnumRoundTrip(
-        IisStatus.values,
-        (e) => e.value,
-        IisStatus.fromValue,
-      );
-    });
-
-    test('HessianFormat matches HiGHS constants', () {
-      expect(HessianFormat.values, hasLength(2));
-      expect(
-        HessianFormat.triangular.value,
-        equals(kHighsHessianFormatTriangular),
-      );
-      expect(HessianFormat.square.value, equals(kHighsHessianFormatSquare));
-    });
+        final existing = Float64List.fromList([4.0]).asUnmodifiableView();
+        expect(
+          identical(toUnmodifiableFloat64List(existing), existing),
+          isTrue,
+        );
+      },
+    );
   });
 
   group('checkLength', () {
@@ -393,6 +310,25 @@ void main() {
         );
       }
     });
+
+    test(
+      'checkNonNegativeFinite accepts >= 0 finite, rejects < 0 / non-finite',
+      () {
+        expect(() => checkNonNegativeFinite(0.0, 'v'), returnsNormally);
+        expect(() => checkNonNegativeFinite(2.5, 'v'), returnsNormally);
+        for (final bad in [
+          -0.001,
+          double.nan,
+          double.infinity,
+          double.negativeInfinity,
+        ]) {
+          expect(
+            () => checkNonNegativeFinite(bad, 'tol'),
+            throwsA(isA<ArgumentError>().having((e) => e.name, 'name', 'tol')),
+          );
+        }
+      },
+    );
 
     test('checkFiniteList accepts finite lists, rejects non-finite items', () {
       expect(
@@ -459,8 +395,14 @@ void main() {
         expect(allocDoubleList(arena, 0), equals(ffi.nullptr));
         expect(allocDoubleList(arena, -1), equals(ffi.nullptr));
         expect(copyIntList(arena, []), equals(ffi.nullptr));
-        expect(copyEnumList(arena, null), equals(ffi.nullptr));
-        expect(copyEnumList(arena, const []), equals(ffi.nullptr));
+        expect(
+          copyEnumList<BasisStatus>(arena, null, (e) => e.value),
+          equals(ffi.nullptr),
+        );
+        expect(
+          copyEnumList<BasisStatus>(arena, const [], (e) => e.value),
+          equals(ffi.nullptr),
+        );
         expect(allocIntList(arena, 0), equals(ffi.nullptr));
         expect(allocIntList(arena, -1), equals(ffi.nullptr));
         expect(readEnumList(ffi.nullptr, 0, BasisStatus.fromValue), isEmpty);
@@ -494,7 +436,7 @@ void main() {
           BasisStatus.basic,
           BasisStatus.nonbasic,
         ];
-        final enumPtr = copyEnumList(arena, statuses);
+        final enumPtr = copyEnumList(arena, statuses, (e) => e.value);
         expect(enumPtr, isNot(equals(ffi.nullptr)));
         expect(enumPtr[0], equals(BasisStatus.lower.value));
         expect(enumPtr[1], equals(BasisStatus.basic.value));
@@ -530,9 +472,7 @@ void main() {
           null,
           expectedFormat: MatrixFormat.colwise,
           expectedRows: 2,
-          expectedRowsLabel: 'numRow',
           expectedCols: 3,
-          expectedColsLabel: 'cost.length',
         ),
         returnsNormally,
       );
@@ -542,9 +482,7 @@ void main() {
           m,
           expectedFormat: MatrixFormat.colwise,
           expectedRows: 2,
-          expectedRowsLabel: 'numRow',
           expectedCols: 3,
-          expectedColsLabel: 'cost.length',
         ),
         returnsNormally,
       );
@@ -557,9 +495,7 @@ void main() {
           rowwise,
           expectedFormat: MatrixFormat.colwise,
           expectedRows: 2,
-          expectedRowsLabel: 'numRow',
           expectedCols: 3,
-          expectedColsLabel: 'cost.length',
         ),
         throwsA(isA<ArgumentError>().having((e) => e.name, 'name', 'a.format')),
       );
@@ -570,9 +506,7 @@ void main() {
           wrongRows,
           expectedFormat: MatrixFormat.colwise,
           expectedRows: 2,
-          expectedRowsLabel: 'numRow',
           expectedCols: 3,
-          expectedColsLabel: 'cost.length',
         ),
         throwsA(isA<ArgumentError>().having((e) => e.name, 'name', 'a.rows')),
       );
@@ -583,9 +517,7 @@ void main() {
           wrongCols,
           expectedFormat: MatrixFormat.colwise,
           expectedRows: 2,
-          expectedRowsLabel: 'numRow',
           expectedCols: 3,
-          expectedColsLabel: 'cost.length',
         ),
         throwsA(isA<ArgumentError>().having((e) => e.name, 'name', 'a.cols')),
       );
@@ -746,6 +678,16 @@ void main() {
         expect(valuePtr[1], equals(-3.0));
       });
       expect(called, isTrue);
+
+      var skipped = false;
+      withSparseEntry(
+        const [],
+        const [],
+        0,
+        (_, _, _) => skipped = true,
+        skipEmpty: true,
+      );
+      expect(skipped, isFalse);
     });
 
     test(
@@ -896,10 +838,7 @@ void main() {
         upper: [5.0],
         a: m,
         expectedFormat: MatrixFormat.rowwise,
-        expectedRows: 1,
-        expectedRowsLabel: 'lower.length',
-        expectedCols: 2,
-        expectedColsLabel: 'numCol',
+        otherDim: 2,
         fn: (_, lowerPtr, upperPtr, nnz, startsPtr, indexPtr, valuePtr) {
           called = true;
           expect(lowerPtr[0], equals(-double.infinity));
@@ -923,10 +862,7 @@ void main() {
           upper: [1.0],
           a: null,
           expectedFormat: MatrixFormat.rowwise,
-          expectedRows: 1,
-          expectedRowsLabel: 'lower.length',
-          expectedCols: 2,
-          expectedColsLabel: 'numCol',
+          otherDim: 2,
           fn: (_, _, _, _, _, _, _) {},
         ),
         throwsArgumentError,
@@ -939,10 +875,7 @@ void main() {
           upper: [1.0, 2.0],
           a: null,
           expectedFormat: MatrixFormat.rowwise,
-          expectedRows: 2,
-          expectedRowsLabel: 'lower.length',
-          expectedCols: 2,
-          expectedColsLabel: 'numCol',
+          otherDim: 2,
           fn: (_, _, _, _, _, _, _) {},
         ),
         throwsArgumentError,

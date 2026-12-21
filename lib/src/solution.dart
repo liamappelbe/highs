@@ -12,9 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+/// @docImport 'solver.dart';
+library;
+
 import 'dart:typed_data';
 
-/// Primal and dual solution vectors from a [Solver] solve.
+import 'util.dart';
+
+/// Immutable primal and dual solution vectors from or for a [Solver].
 class Solution {
   /// Primal variable values.
   final Float64List colValue;
@@ -31,9 +36,19 @@ class Solution {
   final Float64List? rowDual;
 
   Solution({
-    required this.colValue,
-    this.colDual,
-    required this.rowValue,
-    this.rowDual,
-  });
+    List<double> colValue = const [],
+    List<double> rowValue = const [],
+    List<double>? colDual,
+    List<double>? rowDual,
+  }) : colValue = toUnmodifiableFloat64List(colValue),
+       rowValue = toUnmodifiableFloat64List(rowValue),
+       colDual = colDual != null ? toUnmodifiableFloat64List(colDual) : null,
+       rowDual = rowDual != null ? toUnmodifiableFloat64List(rowDual) : null {
+    if (colDual != null) {
+      checkLength(colDual.length, colValue.length, 'colDual');
+    }
+    if (rowDual != null && rowValue.isNotEmpty) {
+      checkLength(rowDual.length, rowValue.length, 'rowDual');
+    }
+  }
 }

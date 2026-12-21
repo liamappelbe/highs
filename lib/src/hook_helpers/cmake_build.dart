@@ -12,10 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import 'dart:io';
+
 import 'package:code_assets/code_assets.dart';
 import 'package:hooks/hooks.dart';
 import 'package:logging/logging.dart';
 import 'package:native_toolchain_cmake/native_toolchain_cmake.dart';
+
+final _dylibPattern = RegExp(r'^(lib)?highs(\.\d+)*\.(dll|so(\.\d+)*|dylib)$');
 
 /// Builds the HiGHS C++ library using CMake.
 Future<void> runBuild(BuildInput input, BuildOutputBuilder output) async {
@@ -30,10 +34,24 @@ Future<void> runBuild(BuildInput input, BuildOutputBuilder output) async {
   final buildDir = input.outputDirectory.resolve('$targetName/');
   final installDir = buildDir.resolve('install/');
 
+  final installDirectory = Directory.fromUri(installDir);
+  if (installDirectory.existsSync()) {
+    installDirectory.deleteSync(recursive: true);
+  }
+
+  output.dependencies.addAll(
+    Directory.fromUri(sourceDir)
+        .listSync(recursive: true, followLinks: false)
+        .whereType<File>()
+        .map((f) => f.uri),
+  );
+
   final logger = Logger.detached('')
     ..level = Level.ALL
     ..onRecord.listen((record) => print(record.message));
 
+  final stripTarget =
+      codeConfig.targetOS == OS.android || codeConfig.targetOS == OS.linux;
   final builder = CMakeBuilder.create(
     name: packageName,
     sourceDir: sourceDir,
@@ -51,23 +69,34 @@ Future<void> runBuild(BuildInput input, BuildOutputBuilder output) async {
       'HIPO': 'OFF',
       'CMAKE_INSTALL_PREFIX': installDir.toFilePath(),
       'CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS': 'ON',
-      if (codeConfig.targetOS == OS.android || codeConfig.targetOS == OS.linux)
-        'CMAKE_SHARED_LINKER_FLAGS': '-Wl,--strip-all',
+      if (codeConfig.targetOS == OS.android)
+        'ANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES': 'ON',
     },
-    targets: ['install'],
+    targets: [if (stripTarget) 'install/strip' else 'install'],
     logger: logger,
   );
 
   await builder.run(input: input, output: output, logger: logger);
 
-  await output.findAndAddCodeAssets(
-    input,
-    names: {
-      r'^(lib)?highs(\.\d+)*\.(dll|so(\.\d+)*|dylib)$': '$packageName.dart',
-    },
-    outDir: installDir,
-    logger: logger,
-    regExp: true,
+  final dylibFiles = installDirectory
+      .listSync(recursive: true, followLinks: false)
+      .whereType<File>()
+      .where((f) => _dylibPattern.hasMatch(f.uri.pathSegments.last))
+      .toList();
+  if (dylibFiles.length != 1) {
+    throw StateError(
+      'Expected exactly one HiGHS shared library in ${installDirectory.path}, '
+      'found ${dylibFiles.map((f) => f.path).toList()}.',
+    );
+  }
+
+  output.assets.code.add(
+    CodeAsset(
+      package: packageName,
+      name: '$packageName.dart',
+      linkMode: DynamicLoadingBundled(),
+      file: dylibFiles.single.uri,
+    ),
   );
 }
 

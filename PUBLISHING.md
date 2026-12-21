@@ -28,8 +28,10 @@ Pushing the tag triggers `.github/workflows/ci.yaml`, which automatically:
 2. Builds and tests prebuilt native HiGHS libraries across Linux, Android,
    macOS, iOS, and Windows (`build` job).
 3. Collects all prebuilt binaries into `prebuilt/`, runs `dart test` against
-   the bundled binaries, verifies the package with `dart pub publish --dry-run`,
-   and publishes to pub.dev with `dart pub publish --force` (`publish` job).
+   the bundled binaries, and verifies the package with
+   `dart pub publish --dry-run` (`verify` job).
+4. On `v*` tags, collects all prebuilt binaries into `prebuilt/` and publishes
+   to pub.dev with `dart pub publish --force` (`publish` job).
 
 ## Updating HiGHS
 
@@ -37,18 +39,20 @@ To update the vendored HiGHS release in `third_party/highs/`:
 
 1. Update `highsReleaseUrl` in `tool/update_source.dart` to the target upstream
    release archive.
-2. Download the pruned source tree and regenerate `lib/src/options.g.dart` and
-   `lib/src/info.g.dart`:
+2. Review `third_party/patches/*.patch` and drop any patches that have been
+   fixed upstream (or rebase remaining patches if needed).
+3. Download the pruned source tree (which automatically applies any remaining
+   patches) and regenerate `lib/src/options.g.dart` and `lib/src/info.g.dart`:
 
 ```sh
 dart run tool/update_source.dart
 ```
 
-3. Regenerate the C API FFI bindings in `lib/src/highs_bindings.g.dart`:
+4. Regenerate the C API FFI bindings in `lib/src/highs_bindings.g.dart`:
 
 ```sh
 dart run tool/ffigen.dart
 ```
 
-4. Run `dart format .`, `dart analyze --fatal-infos`, and `dart test` to verify
+5. Run `dart format .`, `dart analyze --fatal-infos`, and `dart test` to verify
    the update.

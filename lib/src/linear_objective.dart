@@ -12,13 +12,16 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+/// @docImport 'solver.dart';
+library;
+
 import 'dart:typed_data';
 
 import 'util.dart';
 
 /// Immutable linear objective function for multi-objective optimization.
 ///
-/// Passed to `Solver.addLinearObjective` or `Solver.passLinearObjectives`.
+/// Passed to [Solver.addLinearObjective] or [Solver.passLinearObjectives].
 ///
 /// The objective value is `offset + sum_j(coefficients[j] * x[j])`.
 ///
@@ -34,10 +37,10 @@ import 'util.dart';
 /// objective to optimal value `z*`, subsequent stages constrain its value to
 /// remain within [absTolerance] and/or [relTolerance] of `z*`.
 ///
-/// Both [absTolerance] and [relTolerance] default to `-1.0` (disabled).
-/// Leaving both negative disables constraining this objective in lower-priority
-/// lexicographic stages; pass `absTolerance: 0.0` (or `relTolerance: 0.0`) for
-/// exact lexicographic optimization.
+/// Leaving both [absTolerance] and [relTolerance] `null` disables constraining
+/// this objective in lower-priority lexicographic stages; pass
+/// `absTolerance: 0.0` (or `relTolerance: 0.0`) for exact lexicographic
+/// optimization.
 class LinearObjective {
   /// Objective weight (blended mode) or sense indicator (lexicographic mode).
   ///
@@ -53,24 +56,20 @@ class LinearObjective {
   final Float64List coefficients;
 
   /// Maximum allowed absolute degradation from this objective's optimal value
-  /// in lower-priority lexicographic stages.
+  /// in lower-priority lexicographic stages, or `null` to disable.
   ///
-  /// Negative values (default `-1.0`) disable the absolute tolerance. If both
-  /// [absTolerance] and [relTolerance] are negative, this objective is not
-  /// constrained in lower-priority stages; pass `0.0` for exact lexicographic
-  /// optimization. When both are non-negative, HiGHS enforces the tighter
-  /// bound.
-  final double absTolerance;
+  /// When non-null, must be finite and non-negative (`>= 0.0`). Pass `0.0` for
+  /// exact lexicographic optimization. When both [absTolerance] and
+  /// [relTolerance] are non-null, HiGHS enforces the tighter bound.
+  final double? absTolerance;
 
   /// Maximum allowed relative degradation from this objective's optimal value
-  /// in lower-priority lexicographic stages.
+  /// in lower-priority lexicographic stages, or `null` to disable.
   ///
-  /// Negative values (default `-1.0`) disable the relative tolerance. If both
-  /// [absTolerance] and [relTolerance] are negative, this objective is not
-  /// constrained in lower-priority stages; pass `0.0` for exact lexicographic
-  /// optimization. When both are non-negative, HiGHS enforces the tighter
-  /// bound.
-  final double relTolerance;
+  /// When non-null, must be finite and non-negative (`>= 0.0`). Pass `0.0` for
+  /// exact lexicographic optimization. When both [absTolerance] and
+  /// [relTolerance] are non-null, HiGHS enforces the tighter bound.
+  final double? relTolerance;
 
   /// Priority in lexicographic mode; higher values are solved first.
   ///
@@ -81,15 +80,19 @@ class LinearObjective {
     required this.weight,
     required List<double> coefficients,
     this.offset = 0.0,
-    this.absTolerance = -1.0,
-    this.relTolerance = -1.0,
+    this.absTolerance,
+    this.relTolerance,
     this.priority = 0,
-  }) : coefficients = Float64List.fromList(coefficients).asUnmodifiableView() {
+  }) : coefficients = toUnmodifiableFloat64List(coefficients) {
     checkFinite(weight, 'weight');
     checkFinite(offset, 'offset');
     checkFiniteList(coefficients, 'coefficients');
-    checkPenalty(absTolerance, 'absTolerance');
-    checkPenalty(relTolerance, 'relTolerance');
+    if (absTolerance != null) {
+      checkNonNegativeFinite(absTolerance!, 'absTolerance');
+    }
+    if (relTolerance != null) {
+      checkNonNegativeFinite(relTolerance!, 'relTolerance');
+    }
     checkInt32(priority, 'priority');
   }
 }

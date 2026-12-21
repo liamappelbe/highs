@@ -49,7 +49,8 @@ extension type Info._(Solver _solver) {
       _solver._getIntInfo('basis_validity') == kHighsBasisValidityValid;
 
   /// IPM centring status: 0 => None; 1 => Failed; 2 => Success
-  int get centringStatus => _solver._getIntInfo('centring_status');
+  CentringStatus get centringStatus =>
+      CentringStatus.fromValue(_solver._getIntInfo('centring_status'));
 
   /// Objective function value
   double get objectiveFunctionValue =>

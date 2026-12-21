@@ -63,6 +63,7 @@ void main() {
         expect(highs.info.primalSolutionStatus, equals(SolutionStatus.none));
         expect(highs.info.dualSolutionStatus, equals(SolutionStatus.none));
         expect(highs.info.basisValidity, isFalse);
+        expect(highs.info.centringStatus, equals(CentringStatus.none));
 
         highs.clear();
         highs.clearModel();
@@ -236,11 +237,14 @@ void main() {
       expect(() => highs.solution, throwsStateError);
       expect(() => highs.basis, throwsStateError);
       expect(
-        () => highs.setBasis(Basis(colStatus: const [], rowStatus: const [])),
+        () => highs.basis = Basis(colStatus: const [], rowStatus: const []),
         throwsStateError,
       );
       expect(() => highs.setLogicalBasis(), throwsStateError);
-      expect(() => highs.setSolution(colValue: const []), throwsStateError);
+      expect(
+        () => highs.solution = Solution(colValue: const []),
+        throwsStateError,
+      );
       expect(
         () => highs.setSparseSolution(cols: const [], values: const []),
         throwsStateError,
@@ -1806,7 +1810,7 @@ void main() {
       }
 
       void expectZeroIterWarmStart(Solver s, Basis optimalBasis) {
-        s.setBasis(optimalBasis);
+        s.basis = optimalBasis;
         expect(s.info.basisValidity, isFalse);
         expect(s.basis.colStatus, equals(optimalBasis.colStatus));
         expect(s.basis.rowStatus, equals(optimalBasis.rowStatus));
@@ -1851,7 +1855,7 @@ void main() {
         },
       );
 
-      test('setBasis restores basis for 0-iteration LP warm start', () {
+      test('basis setter restores basis for 0-iteration LP warm start', () {
         final s1 = createSampleLp();
         _expectOptimal(s1, 13.0, [2.0, 1.0, 3.0]);
         final optimalBasis = s1.basis;
@@ -1866,126 +1870,116 @@ void main() {
         expectZeroIterWarmStart(s2, optimalBasis);
       });
 
-      test('setBasis handles alien bases and 0-col, 0-row, and 0x0 models', () {
-        // Alien basis (all nonbasic) is repaired by HiGHS to a valid basis
-        // with exactly numRow basic variables.
-        final lp = createSampleLp();
-        lp.setBasis(
-          Basis(
+      test(
+        'basis setter handles alien bases and 0-col, 0-row, and 0x0 models',
+        () {
+          // Alien basis (all nonbasic) is repaired by HiGHS to a valid basis
+          // with exactly numRow basic variables.
+          final lp = createSampleLp();
+          lp.basis = Basis(
             colStatus: List.filled(3, BasisStatus.nonbasic),
             rowStatus: List.filled(3, BasisStatus.nonbasic),
-          ),
-        );
-        final repaired = lp.basis;
-        expect(
-          [
-            ...repaired.colStatus,
-            ...repaired.rowStatus,
-          ].where((s) => s == BasisStatus.basic).length,
-          equals(3),
-        );
-        _expectOptimal(lp, 13.0, [2.0, 1.0, 3.0]);
+          );
+          final repaired = lp.basis;
+          expect(
+            [
+              ...repaired.colStatus,
+              ...repaired.rowStatus,
+            ].where((s) => s == BasisStatus.basic).length,
+            equals(3),
+          );
+          _expectOptimal(lp, 13.0, [2.0, 1.0, 3.0]);
 
-        // 0-col, N-row model (valid and alien basis).
-        final zeroCols = _createSolver(silent: true);
-        zeroCols.addRows(lower: [-1.0, -2.0], upper: [1.0, 2.0]);
-        zeroCols.setBasis(
-          Basis(
+          // 0-col, N-row model (valid and alien basis).
+          final zeroCols = _createSolver(silent: true);
+          zeroCols.addRows(lower: [-1.0, -2.0], upper: [1.0, 2.0]);
+          zeroCols.basis = Basis(
             colStatus: const [],
             rowStatus: [BasisStatus.basic, BasisStatus.basic],
-          ),
-        );
-        expect(zeroCols.basis.colStatus, isEmpty);
-        expect(
-          zeroCols.basis.rowStatus,
-          equals([BasisStatus.basic, BasisStatus.basic]),
-        );
-        zeroCols.setBasis(
-          Basis(
+          );
+          expect(zeroCols.basis.colStatus, isEmpty);
+          expect(
+            zeroCols.basis.rowStatus,
+            equals([BasisStatus.basic, BasisStatus.basic]),
+          );
+          zeroCols.basis = Basis(
             colStatus: const [],
             rowStatus: [BasisStatus.nonbasic, BasisStatus.nonbasic],
-          ),
-        );
-        expect(
-          zeroCols.basis.rowStatus,
-          equals([BasisStatus.basic, BasisStatus.basic]),
-        );
+          );
+          expect(
+            zeroCols.basis.rowStatus,
+            equals([BasisStatus.basic, BasisStatus.basic]),
+          );
 
-        // 0-row, N-col model (valid and alien basis repair).
-        final zeroRows = _createSolver(silent: true);
-        zeroRows.addCols(
-          cost: [2.0, -3.0],
-          lower: [1.0, 0.0],
-          upper: [5.0, 4.0],
-        );
-        zeroRows.setBasis(
-          Basis(
+          // 0-row, N-col model (valid and alien basis repair).
+          final zeroRows = _createSolver(silent: true);
+          zeroRows.addCols(
+            cost: [2.0, -3.0],
+            lower: [1.0, 0.0],
+            upper: [5.0, 4.0],
+          );
+          zeroRows.basis = Basis(
             colStatus: [BasisStatus.basic, BasisStatus.basic],
             rowStatus: const [],
-          ),
-        );
-        expect(
-          zeroRows.basis.colStatus,
-          equals([BasisStatus.nonbasic, BasisStatus.nonbasic]),
-        );
-        zeroRows.setBasis(
-          Basis(
+          );
+          expect(
+            zeroRows.basis.colStatus,
+            equals([BasisStatus.nonbasic, BasisStatus.nonbasic]),
+          );
+          zeroRows.basis = Basis(
             colStatus: [BasisStatus.lower, BasisStatus.upper],
             rowStatus: const [],
-          ),
-        );
-        expect(
-          zeroRows.basis.colStatus,
-          equals([BasisStatus.lower, BasisStatus.upper]),
-        );
-        expect(zeroRows.basis.rowStatus, isEmpty);
-        _expectOptimal(zeroRows, -10.0, [1.0, 4.0]);
+          );
+          expect(
+            zeroRows.basis.colStatus,
+            equals([BasisStatus.lower, BasisStatus.upper]),
+          );
+          expect(zeroRows.basis.rowStatus, isEmpty);
+          _expectOptimal(zeroRows, -10.0, [1.0, 4.0]);
 
-        // Empty 0x0 model.
-        final empty = _createSolver(silent: true);
-        empty.setBasis(Basis(colStatus: const [], rowStatus: const []));
-        final emptyBasis = empty.basis;
-        expect(emptyBasis.colStatus, isEmpty);
-        expect(emptyBasis.rowStatus, isEmpty);
-      });
+          // Empty 0x0 model.
+          final empty = _createSolver(silent: true);
+          empty.basis = Basis(colStatus: const [], rowStatus: const []);
+          final emptyBasis = empty.basis;
+          expect(emptyBasis.colStatus, isEmpty);
+          expect(emptyBasis.rowStatus, isEmpty);
+        },
+      );
 
-      test('setBasis validates status list lengths', () {
+      test('basis setter validates status list lengths', () {
         final lp = createSampleLp();
         expect(
-          () => lp.setBasis(
-            Basis(
-              colStatus: [BasisStatus.basic],
-              rowStatus: List.filled(3, BasisStatus.basic),
-            ),
+          () => lp.basis = Basis(
+            colStatus: [BasisStatus.basic],
+            rowStatus: List.filled(3, BasisStatus.basic),
           ),
           throwsArgumentError,
         );
         expect(
-          () => lp.setBasis(
-            Basis(
-              colStatus: List.filled(3, BasisStatus.basic),
-              rowStatus: [BasisStatus.basic],
-            ),
+          () => lp.basis = Basis(
+            colStatus: List.filled(3, BasisStatus.basic),
+            rowStatus: [BasisStatus.basic],
           ),
           throwsArgumentError,
         );
       });
 
-      test('setSolution supports primal, dual, combined, infeasible, and '
-          'degenerate models', () {
+      test('solution setter supports primal, dual, combined, full round-trip, '
+          'infeasible, and degenerate models', () {
         // Solve LP once to get reference primal and dual solutions.
         final ref = createSampleLp();
         _expectOptimal(ref, 13.0, [2.0, 1.0, 3.0]);
         final refSol = ref.solution;
 
-        // LP with colValue only, rowDual only, and both.
-        for (final (colVal, rowDual) in [
-          (refSol.colValue, null),
-          (null, refSol.rowDual),
-          (refSol.colValue, refSol.rowDual),
+        // LP with colValue only, rowDual only, both, and full Solution object.
+        for (final sol in [
+          Solution(colValue: refSol.colValue),
+          Solution(rowDual: refSol.rowDual),
+          Solution(colValue: refSol.colValue, rowDual: refSol.rowDual),
+          refSol,
         ]) {
           final lp = createSampleLp();
-          lp.setSolution(colValue: colVal, rowDual: rowDual);
+          lp.solution = sol;
           _expectOptimal(lp, 13.0, [2.0, 1.0, 3.0]);
         }
 
@@ -1995,23 +1989,26 @@ void main() {
           [1.0, 1.0, 1.0, 1.0],
         ]) {
           final mip = createSampleMip();
-          expect(() => mip.setSolution(colValue: start), returnsNormally);
+          expect(
+            () => mip.solution = Solution(colValue: start),
+            returnsNormally,
+          );
           _expectOptimal(mip, 8.0, [1.0, 0.0, 1.0, 0.0]);
         }
 
-        // 0-col, N-row model: rowDual succeeds, colValue: [] throws.
+        // 0-col, N-row model: rowDual succeeds, empty colDual throws.
         final zeroCols = _createSolver(silent: true);
         zeroCols.addRows(lower: [-1.0, -2.0], upper: [1.0, 2.0]);
         expect(
-          () => zeroCols.setSolution(rowDual: [0.0, 0.0]),
+          () => zeroCols.solution = Solution(rowDual: [0.0, 0.0]),
           returnsNormally,
         );
         expect(
-          () => zeroCols.setSolution(colValue: const []),
+          () => zeroCols.solution = Solution(colDual: const []),
           throwsA(isA<HighsException>()),
         );
 
-        // 0-row, N-col model: colValue succeeds, rowDual: [] throws.
+        // 0-row, N-col model: colValue succeeds, empty rowDual throws.
         final zeroRows = _createSolver(silent: true);
         zeroRows.addCols(
           cost: [2.0, -3.0],
@@ -2019,47 +2016,75 @@ void main() {
           upper: [5.0, 4.0],
         );
         expect(
-          () => zeroRows.setSolution(colValue: [1.0, 4.0]),
+          () => zeroRows.solution = Solution(colValue: [1.0, 4.0]),
           returnsNormally,
         );
         _expectOptimal(zeroRows, -10.0, [1.0, 4.0]);
         expect(
-          () => zeroRows.setSolution(rowDual: const []),
+          () => zeroRows.solution = Solution(rowDual: const []),
           throwsA(isA<HighsException>()),
         );
 
-        // Empty 0x0 model: both empty vectors throw HighsException.
+        // Empty 0x0 model: empty dual vectors throw HighsException.
         final empty = _createSolver(silent: true);
         expect(
-          () => empty.setSolution(colValue: const []),
+          () => empty.solution = Solution(colDual: const []),
           throwsA(isA<HighsException>()),
         );
         expect(
-          () => empty.setSolution(rowDual: const []),
+          () => empty.solution = Solution(rowDual: const []),
           throwsA(isA<HighsException>()),
         );
       });
 
-      test('setSolution validates null arguments, lengths, and finiteness', () {
-        final lp = createSampleLp();
+      test(
+        'solution setter validates empty solution, lengths, and finiteness',
+        () {
+          final lp = createSampleLp();
 
-        // Both null.
-        expect(() => lp.setSolution(), throwsArgumentError);
+          // All empty / null.
+          expect(() => lp.solution = Solution(), throwsArgumentError);
 
-        // Length mismatches.
-        expect(() => lp.setSolution(colValue: [1.0, 2.0]), throwsArgumentError);
-        expect(() => lp.setSolution(rowDual: [1.0]), throwsArgumentError);
+          // Length mismatches.
+          expect(
+            () => lp.solution = Solution(colValue: [1.0, 2.0]),
+            throwsArgumentError,
+          );
+          expect(
+            () => lp.solution = Solution(rowValue: [1.0]),
+            throwsArgumentError,
+          );
+          expect(
+            () => lp.solution = Solution(colValue: const [], colDual: const []),
+            throwsArgumentError,
+          );
+          expect(
+            () => lp.solution = Solution(rowDual: [1.0]),
+            throwsArgumentError,
+          );
 
-        // Non-finite entries (exhaustiveness covered by util_test.dart).
-        expect(
-          () => lp.setSolution(colValue: [1.0, double.nan, 0.0]),
-          throwsArgumentError,
-        );
-        expect(
-          () => lp.setSolution(rowDual: [0.0, double.infinity, 0.0]),
-          throwsArgumentError,
-        );
-      });
+          // Non-finite entries (exhaustiveness covered by util_test.dart).
+          expect(
+            () => lp.solution = Solution(colValue: [1.0, double.nan, 0.0]),
+            throwsArgumentError,
+          );
+          expect(
+            () => lp.solution = Solution(rowValue: [1.0, double.infinity, 0.0]),
+            throwsArgumentError,
+          );
+          expect(
+            () => lp.solution = Solution(
+              colValue: [1.0, 2.0, 3.0],
+              colDual: [0.0, double.nan, 0.0],
+            ),
+            throwsArgumentError,
+          );
+          expect(
+            () => lp.solution = Solution(rowDual: [0.0, double.infinity, 0.0]),
+            throwsArgumentError,
+          );
+        },
+      );
 
       test(
         'setSparseSolution supports partial MIP starts, empty, and infeasible',
@@ -2930,18 +2955,10 @@ void main() {
         () {
           final lp = createNonTrivialInfeasibleLp(); // 3 cols, 3 rows
 
-          // All penalties negative (default and explicit) -> HighsException
-          // with the original model left intact.
+          // All penalties disabled (default null or all-negative local lists)
+          // -> HighsException with the original model left intact.
           expect(
             () => lp.feasibilityRelaxation(),
-            throwsA(isA<HighsException>()),
-          );
-          expect(
-            () => lp.feasibilityRelaxation(
-              globalLowerPenalty: -1.0,
-              globalUpperPenalty: -double.infinity,
-              globalRhsPenalty: -2.0,
-            ),
             throwsA(isA<HighsException>()),
           );
           expect(
@@ -2960,9 +2977,14 @@ void main() {
           expect(lp.numRow, equals(3));
           expect(lp.run(), equals(ModelStatus.infeasible));
 
-          // NaN and +infinity global and local penalties (including when an
-          // earlier axis is already valid, verifying no short-circuiting).
-          for (final bad in [double.nan, double.infinity]) {
+          // Negative, NaN, and infinite global penalties throw ArgumentError
+          // (including when an earlier axis is already valid).
+          for (final bad in [
+            -1.0,
+            -double.infinity,
+            double.nan,
+            double.infinity,
+          ]) {
             expect(
               () => lp.feasibilityRelaxation(globalLowerPenalty: bad),
               throwsArgumentError,
@@ -2981,6 +3003,10 @@ void main() {
               ),
               throwsArgumentError,
             );
+          }
+
+          // NaN and +infinity local penalties throw ArgumentError.
+          for (final bad in [double.nan, double.infinity]) {
             expect(
               () =>
                   lp.feasibilityRelaxation(localLowerPenalty: [1.0, bad, 0.0]),
@@ -3096,6 +3122,24 @@ void main() {
           expect(lp.run(), equals(ModelStatus.optimal));
           expect(lp.solution.colValue[0], closeTo(1.0, 1e-6));
           expect(lp.objectiveValue, closeTo(2.0, 1e-6));
+        },
+      );
+
+      test(
+        'feasibilityRelaxation does not poison subsequent getIis() calls',
+        () {
+          final lp = createNonTrivialInfeasibleLp();
+          expect(lp.run(), equals(ModelStatus.infeasible));
+
+          lp.feasibilityRelaxation(globalRhsPenalty: 1.0);
+          expect(lp.objectiveValue, greaterThan(0.0));
+
+          lp.options.iisStrategy = kHighsIisStrategyFromLpRowPriority;
+          final iis = lp.getIis();
+          expect(iis.rowIndex, isNotEmpty);
+          expect(iis.rowIndex, containsAll([0, 1]));
+          expect(iis.rowStatus![0], equals(IisStatus.inConflict));
+          expect(iis.rowStatus![1], equals(IisStatus.inConflict));
         },
       );
     });

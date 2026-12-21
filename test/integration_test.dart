@@ -1796,7 +1796,7 @@ void main() {
 
         // Full primal warm start.
         highs.clearSolver();
-        highs.setSolution(colValue: sol.colValue);
+        highs.solution = Solution(colValue: sol.colValue);
         expect(highs.run(), equals(ModelStatus.optimal));
         expect(highs.objectiveValue, closeTo(22.0, _tol));
         _expectVectorCloseTo(highs.solution.colValue, expectedCol);
@@ -1824,7 +1824,7 @@ void main() {
         final basis = s1.basis;
 
         final s2 = createDistillationLp();
-        s2.setBasis(basis);
+        s2.basis = basis;
         expect(s2.run(), equals(ModelStatus.optimal));
         expect(s2.objectiveValue, closeTo(31.2, _tol));
         expect(s2.info.simplexIterationCount, equals(0));
@@ -1863,7 +1863,7 @@ void main() {
 
           final sWrap = createDistillationLp();
           final sRaw = createDistillationLp();
-          sWrap.setBasis(wrapperBasis);
+          sWrap.basis = wrapperBasis;
           expect(
             Highs_setBasis(sRaw.pointer, rawColStatus, rawRowStatus),
             equals(kHighsStatusOk),
@@ -2812,7 +2812,6 @@ void main() {
               weight: -1.0,
               offset: -1.0,
               coefficients: const [1.0001, 1.0],
-              absTolerance: -1.0,
               relTolerance: 0.05,
               priority: 10,
             ),
@@ -3085,8 +3084,8 @@ void main() {
                 offsetsPtr[i] = o.offset;
                 coeffsPtr[i * 2] = o.coefficients[0];
                 coeffsPtr[i * 2 + 1] = o.coefficients[1];
-                absTolPtr[i] = o.absTolerance;
-                relTolPtr[i] = o.relTolerance;
+                absTolPtr[i] = o.absTolerance ?? -1.0;
+                relTolPtr[i] = o.relTolerance ?? -1.0;
                 prioritiesPtr[i] = o.priority;
               }
               expect(
@@ -3115,8 +3114,8 @@ void main() {
                     o.weight,
                     o.offset,
                     cPtr,
-                    o.absTolerance,
-                    o.relTolerance,
+                    o.absTolerance ?? -1.0,
+                    o.relTolerance ?? -1.0,
                     o.priority,
                   ),
                   equals(kHighsStatusOk),

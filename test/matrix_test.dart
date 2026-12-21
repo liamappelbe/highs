@@ -351,16 +351,38 @@ void main() {
           ]),
           throwsArgumentError,
         );
-        for (final bad in [
-          double.nan,
-          double.infinity,
-          double.negativeInfinity,
-        ]) {
+        for (final format in MatrixFormat.values) {
+          for (final bad in [
+            double.nan,
+            double.infinity,
+            double.negativeInfinity,
+          ]) {
+            expect(
+              () => Matrix.fromDense([
+                [1.0, 2.0],
+                [3.0, bad],
+              ], format: format),
+              throwsA(
+                isA<ArgumentError>().having(
+                  (e) => e.name,
+                  'name',
+                  'matrix[1][1]',
+                ),
+              ),
+            );
+          }
           expect(
             () => Matrix.fromDense([
-              [1.0, bad],
-            ]),
-            throwsArgumentError,
+              [1.0, double.nan],
+              [3.0, 4.0],
+            ], format: format),
+            throwsA(
+              isA<ArgumentError>().having(
+                (e) => e.name,
+                'name',
+                'matrix[0][1]',
+              ),
+            ),
           );
         }
       });

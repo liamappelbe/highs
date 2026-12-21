@@ -14,6 +14,7 @@
 
 import 'dart:typed_data';
 
+import 'types.dart';
 import 'util.dart';
 
 /// Immutable sparse matrix in Compressed Sparse Column (CSC) or Compressed
@@ -57,9 +58,6 @@ class Matrix {
     checkInt32(cols, 'cols');
   }
 
-  static int _majorDim(int rows, int cols, MatrixFormat format) =>
-      format == MatrixFormat.colwise ? cols : rows;
-
   static Matrix _fromCompressed({
     required int rows,
     required int cols,
@@ -75,16 +73,8 @@ class Matrix {
     final majorDim = isColwise ? cols : rows;
     final minorDim = isColwise ? rows : cols;
 
-    if (pointers.length != majorDim + 1) {
-      throw ArgumentError.value(
-        pointers.length,
-        pointersName,
-        'Length must be ${majorDim + 1}.',
-      );
-    }
-    if (indices.length != values.length) {
-      throw ArgumentError('$indicesName and values must have the same length.');
-    }
+    checkLength(pointers.length, majorDim + 1, pointersName);
+    checkLength(indices.length, values.length, indicesName);
     checkInt32(values.length, 'nnz');
     if (pointers[0] != 0) {
       throw ArgumentError.value(
@@ -117,11 +107,7 @@ class Matrix {
       final end = pointers[major + 1];
       for (var k = begin; k < end; k++) {
         final idx = indices[k];
-        if (idx < 0 || idx >= minorDim) {
-          throw RangeError(
-            'Index $idx at $indicesName[$k] out of bounds [0, $minorDim).',
-          );
-        }
+        checkIndex(idx, minorDim, '$indicesName[$k]');
         if (!seen.add(idx)) {
           throw ArgumentError(
             'Duplicate index $idx in ${isColwise ? 'column' : 'row'} $major.',
@@ -184,7 +170,7 @@ class Matrix {
     MatrixFormat format = MatrixFormat.colwise,
   }) {
     _checkDimensions(rows, cols);
-    final majorDim = _majorDim(rows, cols, format);
+    final majorDim = format == MatrixFormat.colwise ? cols : rows;
     return Matrix._(
       rows: rows,
       cols: cols,
@@ -204,15 +190,11 @@ class Matrix {
     final cols = rows == 0 ? 0 : matrix[0].length;
     _checkDimensions(rows, cols);
     for (var r = 1; r < rows; r++) {
-      if (matrix[r].length != cols) {
-        throw ArgumentError(
-          'All rows in dense matrix must have the same length.',
-        );
-      }
+      checkLength(matrix[r].length, cols, 'matrix[$r]');
     }
 
     final isColwise = format == MatrixFormat.colwise;
-    final majorDim = _majorDim(rows, cols, format);
+    final majorDim = isColwise ? cols : rows;
     final minorDim = isColwise ? rows : cols;
     final start = Int32List(majorDim + 1);
     final indices = <int>[];
@@ -221,8 +203,10 @@ class Matrix {
     for (var major = 0; major < majorDim; major++) {
       start[major] = indices.length;
       for (var minor = 0; minor < minorDim; minor++) {
-        final val = isColwise ? matrix[minor][major] : matrix[major][minor];
-        checkFinite(val, 'matrix[$minor][$major]');
+        final row = isColwise ? minor : major;
+        final col = isColwise ? major : minor;
+        final val = matrix[row][col];
+        checkFinite(val, 'matrix[$row][$col]');
         if (val != 0.0) {
           indices.add(minor);
           values.add(val);
@@ -260,15 +244,12 @@ class Matrix {
     _checkDimensions(rows, cols);
 
     final isColwise = format == MatrixFormat.colwise;
-    final majorDim = _majorDim(rows, cols, format);
+    final majorDim = isColwise ? cols : rows;
 
     final entries = <({int major, int minor, double value})>[];
     for (final (row, col, value) in triplets) {
-      if (row < 0 || row >= rows || col < 0 || col >= cols) {
-        throw RangeError(
-          'Index ($row, $col) out of bounds for matrix of size $rows x $cols.',
-        );
-      }
+      checkIndex(row, rows, 'row');
+      checkIndex(col, cols, 'col');
       checkFinite(value, 'value');
       entries.add((
         major: isColwise ? col : row,

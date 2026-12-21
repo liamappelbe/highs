@@ -51,13 +51,17 @@ index ec478f1..a214a6f 100644
    if (write_model) this->writeModel("elastic.mps");
    // Initial logging
    if (get_iis) {
-@@ -2584,9 +2604,23 @@ HighsStatus Highs::elasticityFilter(const double global_lower_penalty,
+@@ -2584,18 +2604,31 @@ HighsStatus Highs::elasticityFilter(const double global_lower_penalty,
          original_col_lower, original_col_upper, original_integrality);
    }
    if (kIisDevReport) this->writeSolution("", kSolutionStylePretty);
 -  // Model status should be optimal, unless model is unbounded
 -  assert(this->model_status_ == HighsModelStatus::kOptimal ||
 -         this->model_status_ == HighsModelStatus::kUnbounded);
+-  iis.valid_ = true;
+-  iis.status_ = this->info_.objective_function_value > 0
+-                    ? kIisModelStatusReducible
+-                    : kIisModelStatusFeasible;
 +  // Model status should be optimal, unless model is unbounded. If a partial
 +  // relaxation remains infeasible (or ends in another non-optimal status),
 +  // restore the original model and report an error instead of returning a
@@ -75,6 +79,17 @@ index ec478f1..a214a6f 100644
 +        original_num_col, original_num_row, original_sense, original_col_cost,
 +        original_col_lower, original_col_upper, original_integrality);
 +  }
-   iis.valid_ = true;
-   iis.status_ = this->info_.objective_function_value > 0
-                     ? kIisModelStatusReducible
+   if (!get_iis) {
+-    this->iis_ = iis;
+     return elasticityFilterReturn(
+         HighsStatus::kOk, original_model_name, original_model_status,
+         original_num_col, original_num_row, original_sense, original_col_cost,
+         original_col_lower, original_col_upper, original_integrality);
+   }
++  iis.valid_ = true;
++  iis.status_ = this->info_.objective_function_value > 0
++                    ? kIisModelStatusReducible
++                    : kIisModelStatusFeasible;
+   // If getting an (I)IS, assume no elastic columns, so no additional rows
+   assert(!has_elastic_columns);
+   assert(has_elastic_rows);

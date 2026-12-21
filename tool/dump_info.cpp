@@ -54,6 +54,7 @@ extension type Info._(Solver _solver) {
         rec->name == "primal_solution_status" ||
         rec->name == "dual_solution_status";
     const bool is_basis_validity = rec->name == "basis_validity";
+    const bool is_centring_status = rec->name == "centring_status";
     const std::string description =
         is_basis_validity
             ? "Whether the solver has a valid basis from the last "
@@ -67,6 +68,9 @@ extension type Info._(Solver _solver) {
     } else if (is_basis_validity) {
       std::cout << "bool get " << dart_name << " => " << raw
                 << " == kHighsBasisValidityValid;\n";
+    } else if (is_centring_status) {
+      std::cout << "CentringStatus get " << dart_name
+                << " => CentringStatus.fromValue(" << raw << ");\n";
     } else {
       std::cout << dart_type << " get " << dart_name << " => " << raw << ";\n";
     }

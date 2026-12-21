@@ -11,15 +11,29 @@ mixed-integer linear programming (MIP), and convex quadratic programming (QP).
 ## Features
 
 - **High-level Dart API**: Idiomatic wrappers around the HiGHS C API, including
-  `Solver`, `Matrix`, `Solution`, and typed `Options` / `Info` accessors.
+  `Solver`, `Matrix`, `Solution`, `Basis`, `Iis`, `LinearObjective`, and typed
+  `Options` / `AdvancedOptions` / `Info` accessors.
+- **Full Modeling & Solve Workflow**:
+  - One-shot LP, MIP, and convex QP loading (`passLp`, `passMip`, `passModel`,
+    `passHessian`), plus incremental building and in-place editing (`addVar`,
+    `addVars`, `addCol`, `addCols`, `addRow`, `addRows`, `changeColCost`,
+    `changeColBounds`, `changeRowBounds`, `changeCoeff`,
+    `changeColIntegrality`, `deleteCols`, `deleteRows`).
+  - Warm-starting via `solver.basis = ...`, `solver.solution = ...`,
+    `setLogicalBasis()`, and `setSparseSolution(...)`.
+  - Model and solution file I/O (`readModel`, `writeModel`, `writeSolution`,
+    `writeSolutionPretty`) with column/row/model naming.
+  - Infeasibility analysis (`getIis`) and feasibility relaxation
+    (`feasibilityRelaxation`).
+  - Multi-objective optimization (blended and lexicographic) via
+    `LinearObjective`, `addLinearObjective`, and `passLinearObjectives`.
 - **Automatic Memory Management**: Native instances are freed automatically via
   `NativeFinalizer`, and can also be released eagerly with `dispose()`.
 - **Prebuilt Cross-Platform Binaries**: Bundled native libraries via Dart build
   hooks for Linux, Android, macOS, iOS, and Windows, with automatic CMake
   fallback.
 - **Raw FFI Access**: All generated `Highs_*` C API bindings are exported for
-  low-level use (such as quadratic objectives, incremental model edits, or
-  file I/O).
+  callbacks and other lower-level C functions via `solver.pointer`.
 
 ## Usage
 
@@ -108,12 +122,32 @@ void main() {
 - **Info**: Inspect solver metrics after `run()` via `solver.info` (for example
   `solver.info.simplexIterationCount`, `solver.info.mipNodeCount`,
   `solver.info.mipGap`).
+- **Warm Starts**: Capture and restore LP bases with `solver.basis = basis`,
+  full primal/dual solutions with `solver.solution = Solution(...)`, or partial
+  MIP starts with `solver.setSparseSolution(...)`.
 - **Memory Management**: `Solver` attaches a `NativeFinalizer` so native memory
   is freed on garbage collection. Call `solver.dispose()` in a `try`/`finally`
   block when solving many models to release native memory promptly.
 
-See [example/highs_example.dart](example/highs_example.dart) for a complete
-runnable example. For more information on modeling and solver options, see the
+## Examples
+
+See the runnable examples under `example/`:
+
+- [highs_example.dart](https://github.com/liamappelbe/highs/blob/main/example/highs_example.dart):
+  Basic linear programming (LP) and mixed-integer programming (MIP) workflows.
+- [quadratic_programming.dart](https://github.com/liamappelbe/highs/blob/main/example/quadratic_programming.dart):
+  Convex quadratic programming (QP) with a sparse Hessian and clearing the
+  Hessian to re-solve as an LP.
+- [incremental_and_warm_start.dart](https://github.com/liamappelbe/highs/blob/main/example/incremental_and_warm_start.dart):
+  Incremental model construction, in-place edits, and LP basis warm-starting.
+- [infeasibility_analysis.dart](https://github.com/liamappelbe/highs/blob/main/example/infeasibility_analysis.dart):
+  Irreducible Inconsistent Subsystem (IIS) diagnosis and minimum-violation
+  feasibility relaxation.
+- [multi_objective.dart](https://github.com/liamappelbe/highs/blob/main/example/multi_objective.dart):
+  Blended and lexicographic multi-objective optimization with degradation
+  tolerances.
+
+For more information on modeling and solver options, see the
 [HiGHS](https://highs.dev/) documentation.
 
 ## Building

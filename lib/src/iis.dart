@@ -12,6 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+/// @docImport 'solver.dart';
+library;
+
+import 'types.dart';
 import 'util.dart';
 
 /// Immutable irreducible infeasible subsystem (IIS) returned by

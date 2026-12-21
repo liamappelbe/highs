@@ -22,15 +22,4 @@ export 'src/linear_objective.dart';
 export 'src/matrix.dart';
 export 'src/solution.dart';
 export 'src/solver.dart';
-export 'src/util.dart'
-    show
-        BasisStatus,
-        HessianFormat,
-        HighsException,
-        IisBoundStatus,
-        IisStatus,
-        MatrixFormat,
-        ModelStatus,
-        ObjectiveSense,
-        SolutionStatus,
-        VariableType;
+export 'src/types.dart';

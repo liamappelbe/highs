@@ -28,6 +28,18 @@ void HighsLogOptions::clear() {}
 
 namespace {
 
+std::string unescapeDescription(const std::string& desc) {
+  std::string out;
+  out.reserve(desc.size());
+  for (std::size_t i = 0; i < desc.size(); ++i) {
+    if (desc[i] == '\\' && i + 1 < desc.size() && desc[i + 1] == '"') {
+      continue;
+    }
+    out.push_back(desc[i]);
+  }
+  return out;
+}
+
 void emitOption(const OptionRecord* rec) {
   const char* dart_type = nullptr;
   const char* getter = nullptr;
@@ -79,7 +91,7 @@ void emitOption(const OptionRecord* rec) {
     std::cerr << "Option name collision on Options: " << dart_name << "\n";
     std::exit(1);
   }
-  std::cout << "\n/// " << rec->description << "\n///\n"
+  std::cout << "\n/// " << unescapeDescription(rec->description) << "\n///\n"
             << "/// " << metadata << "\n"
             << dart_type << " get " << dart_name << " => _solver." << getter
             << "('" << rec->name << "');\n"

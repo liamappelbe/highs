@@ -414,7 +414,7 @@ extension type Options._(Solver _solver) {
   set mipImprovingSolutionReportSparse(bool value) =>
       _solver._setBoolOption('mip_improving_solution_report_sparse', value);
 
-  /// File for reporting improving MIP solutions: not reported for an empty string \"\"
+  /// File for reporting improving MIP solutions: not reported for an empty string ""
   ///
   /// Default: `""`.
   String get mipImprovingSolutionFile =>

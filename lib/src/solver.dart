@@ -13,7 +13,6 @@
 // limitations under the License.
 
 import 'dart:ffi' as ffi;
-import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
@@ -23,6 +22,7 @@ import 'iis.dart';
 import 'linear_objective.dart';
 import 'matrix.dart';
 import 'solution.dart';
+import 'types.dart';
 import 'util.dart';
 
 part 'info.g.dart';
@@ -55,12 +55,6 @@ class Solver implements ffi.Finalizable {
   /// Returns the HiGHS library version string.
   static String get version => Highs_version().cast<Utf8>().toDartString();
 
-  void _checkNotDisposed() {
-    if (isDisposed) {
-      throw StateError('Cannot use Solver after it has been disposed.');
-    }
-  }
-
   /// Whether this instance has been disposed.
   bool get isDisposed => _pointer == ffi.nullptr;
 
@@ -70,7 +64,9 @@ class Solver implements ffi.Finalizable {
   /// [Solver] implements [ffi.Finalizable], keep this instance reachable for
   /// the duration of any raw FFI calls using this pointer.
   ffi.Pointer<ffi.Void> get pointer {
-    _checkNotDisposed();
+    if (isDisposed) {
+      throw StateError('Cannot use Solver after it has been disposed.');
+    }
     return _pointer;
   }
 
@@ -133,6 +129,60 @@ class Solver implements ffi.Finalizable {
     });
   }
 
+  int _readInt(
+    int Function(ffi.Pointer<ffi.Void> p, ffi.Pointer<HighsInt> out) fn,
+    String operation,
+  ) {
+    final p = pointer;
+    return using((arena) {
+      final out = arena<HighsInt>();
+      checkStatus(fn(p, out), operation);
+      return out.value;
+    });
+  }
+
+  double _readDouble(
+    int Function(ffi.Pointer<ffi.Void> p, ffi.Pointer<ffi.Double> out) fn,
+    String operation,
+  ) {
+    final p = pointer;
+    return using((arena) {
+      final out = arena<ffi.Double>();
+      checkStatus(fn(p, out), operation);
+      return out.value;
+    });
+  }
+
+  int _getIntByName(
+    String name,
+    int Function(
+      ffi.Pointer<ffi.Void> p,
+      ffi.Pointer<ffi.Char> namePtr,
+      ffi.Pointer<HighsInt> out,
+    )
+    fn,
+    String operation,
+  ) => _withNativeName(name, (p, arena, namePtr) {
+    final out = arena<HighsInt>();
+    checkStatus(fn(p, namePtr, out), operation);
+    return out.value;
+  });
+
+  double _getDoubleByName(
+    String name,
+    int Function(
+      ffi.Pointer<ffi.Void> p,
+      ffi.Pointer<ffi.Char> namePtr,
+      ffi.Pointer<ffi.Double> out,
+    )
+    fn,
+    String operation,
+  ) => _withNativeName(name, (p, arena, namePtr) {
+    final out = arena<ffi.Double>();
+    checkStatus(fn(p, namePtr, out), operation);
+    return out.value;
+  });
+
   void _setBoolOption(String option, bool value) => _withNativeName(
     option,
     (p, _, optionPtr) => checkStatus(
@@ -142,14 +192,12 @@ class Solver implements ffi.Finalizable {
   );
 
   bool _getBoolOption(String option) =>
-      _withNativeName(option, (p, arena, optionPtr) {
-        final valuePtr = arena<HighsInt>();
-        checkStatus(
-          Highs_getBoolOptionValue(p, optionPtr, valuePtr),
-          'Highs_getBoolOptionValue',
-        );
-        return valuePtr.value != 0;
-      });
+      _getIntByName(
+        option,
+        Highs_getBoolOptionValue,
+        'Highs_getBoolOptionValue',
+      ) !=
+      0;
 
   void _setIntOption(String option, int value) {
     checkInt32(value, 'value');
@@ -163,14 +211,7 @@ class Solver implements ffi.Finalizable {
   }
 
   int _getIntOption(String option) =>
-      _withNativeName(option, (p, arena, optionPtr) {
-        final valuePtr = arena<HighsInt>();
-        checkStatus(
-          Highs_getIntOptionValue(p, optionPtr, valuePtr),
-          'Highs_getIntOptionValue',
-        );
-        return valuePtr.value;
-      });
+      _getIntByName(option, Highs_getIntOptionValue, 'Highs_getIntOptionValue');
 
   void _setDoubleOption(String option, double value) {
     checkNotNaN(value, 'value');
@@ -183,15 +224,11 @@ class Solver implements ffi.Finalizable {
     );
   }
 
-  double _getDoubleOption(String option) =>
-      _withNativeName(option, (p, arena, optionPtr) {
-        final valuePtr = arena<ffi.Double>();
-        checkStatus(
-          Highs_getDoubleOptionValue(p, optionPtr, valuePtr),
-          'Highs_getDoubleOptionValue',
-        );
-        return valuePtr.value;
-      });
+  double _getDoubleOption(String option) => _getDoubleByName(
+    option,
+    Highs_getDoubleOptionValue,
+    'Highs_getDoubleOptionValue',
+  );
 
   void _setStringOption(String option, String value) =>
       _withNativeName(option, (p, arena, optionPtr) {
@@ -295,7 +332,7 @@ class Solver implements ffi.Finalizable {
         arena,
         hessian,
       );
-      final integralityPtr = copyEnumList(arena, integrality);
+      final integralityPtr = copyEnumList(arena, integrality, (e) => e.value);
 
       checkStatus(
         Highs_passModel(
@@ -386,9 +423,8 @@ class Solver implements ffi.Finalizable {
   ///
   /// See [LinearObjective] for details on blended vs. lexicographic mode
   /// (`options.blendMultiObjectives`), weights, priorities, and tolerances
-  /// (note that leaving both `absTolerance` and `relTolerance` negative
-  /// disables constraining an objective in lower-priority lexicographic
-  /// stages).
+  /// (leaving both `absTolerance` and `relTolerance` `null` disables
+  /// constraining an objective in lower-priority lexicographic stages).
   ///
   /// After a lexicographic solve with more than one objective, [objectiveValue]
   /// is `0.0` (evaluate each objective from `solution.colValue`) and duals and
@@ -413,8 +449,8 @@ class Solver implements ffi.Finalizable {
           objective.weight,
           objective.offset,
           copyDoubleList(arena, objective.coefficients),
-          objective.absTolerance,
-          objective.relTolerance,
+          objective.absTolerance ?? -1.0,
+          objective.relTolerance ?? -1.0,
           objective.priority,
         ),
         'Highs_addLinearObjective',
@@ -486,8 +522,8 @@ class Solver implements ffi.Finalizable {
         if (coeffsView != null) {
           coeffsView.setAll(i * nCol, obj.coefficients);
         }
-        absTolPtr[i] = obj.absTolerance;
-        relTolPtr[i] = obj.relTolerance;
+        absTolPtr[i] = obj.absTolerance ?? -1.0;
+        relTolPtr[i] = obj.relTolerance ?? -1.0;
         prioritiesPtr[i] = obj.priority;
       }
 
@@ -601,10 +637,7 @@ class Solver implements ffi.Finalizable {
   void addVars({required List<double> lower, required List<double> upper}) {
     final p = pointer;
     final count = lower.length;
-    checkLength(upper.length, count, 'upper');
-    checkInt32(count, 'lower.length');
-    checkNoNaN(lower, 'lower');
-    checkNoNaN(upper, 'upper');
+    checkBounds(lower, upper, count, 'lower.length');
     using((arena) {
       final lowerPtr = copyDoubleList(arena, lower);
       final upperPtr = copyDoubleList(arena, upper);
@@ -668,10 +701,7 @@ class Solver implements ffi.Finalizable {
       upper: upper,
       a: a,
       expectedFormat: MatrixFormat.colwise,
-      expectedRows: Highs_getNumRow(p),
-      expectedRowsLabel: 'numRow',
-      expectedCols: count,
-      expectedColsLabel: 'cost.length',
+      otherDim: Highs_getNumRow(p),
       fn: (arena, lowerPtr, upperPtr, nnz, startsPtr, indexPtr, valuePtr) {
         final costPtr = copyDoubleList(arena, cost);
         checkStatus(
@@ -743,10 +773,7 @@ class Solver implements ffi.Finalizable {
       upper: upper,
       a: a,
       expectedFormat: MatrixFormat.rowwise,
-      expectedRows: count,
-      expectedRowsLabel: 'lower.length',
-      expectedCols: Highs_getNumCol(p),
-      expectedColsLabel: 'numCol',
+      otherDim: Highs_getNumCol(p),
       fn: (_, lowerPtr, upperPtr, nnz, startsPtr, indexPtr, valuePtr) {
         checkStatus(
           Highs_addRows(
@@ -766,39 +793,21 @@ class Solver implements ffi.Finalizable {
   }
 
   /// The objective sense of the incumbent model.
-  ObjectiveSense get objectiveSense {
-    final p = pointer;
-    return using((arena) {
-      final sensePtr = arena<HighsInt>();
-      checkStatus(
-        Highs_getObjectiveSense(p, sensePtr),
-        'Highs_getObjectiveSense',
-      );
-      return ObjectiveSense.fromValue(sensePtr.value);
-    });
-  }
+  ObjectiveSense get objectiveSense => ObjectiveSense.fromValue(
+    _readInt(Highs_getObjectiveSense, 'Highs_getObjectiveSense'),
+  );
 
   /// Sets the objective sense of the incumbent model.
   set objectiveSense(ObjectiveSense sense) {
-    final p = pointer;
     checkStatus(
-      Highs_changeObjectiveSense(p, sense.value),
+      Highs_changeObjectiveSense(pointer, sense.value),
       'Highs_changeObjectiveSense',
     );
   }
 
   /// The constant objective offset of the incumbent model.
-  double get objectiveOffset {
-    final p = pointer;
-    return using((arena) {
-      final offsetPtr = arena<ffi.Double>();
-      checkStatus(
-        Highs_getObjectiveOffset(p, offsetPtr),
-        'Highs_getObjectiveOffset',
-      );
-      return offsetPtr.value;
-    });
-  }
+  double get objectiveOffset =>
+      _readDouble(Highs_getObjectiveOffset, 'Highs_getObjectiveOffset');
 
   /// Sets the constant objective offset of the incumbent model.
   ///
@@ -814,16 +823,13 @@ class Solver implements ffi.Finalizable {
 
   /// Returns the integrality type of column [col].
   VariableType getColIntegrality(int col) {
-    final p = pointer;
-    checkIndex(col, Highs_getNumCol(p), 'col');
-    return using((arena) {
-      final integralityPtr = arena<HighsInt>();
-      checkStatus(
-        Highs_getColIntegrality(p, col, integralityPtr),
+    checkIndex(col, Highs_getNumCol(pointer), 'col');
+    return VariableType.fromValue(
+      _readInt(
+        (p, out) => Highs_getColIntegrality(p, col, out),
         'Highs_getColIntegrality',
-      );
-      return VariableType.fromValue(integralityPtr.value);
-    });
+      ),
+    );
   }
 
   /// Changes the integrality type of column [col].
@@ -847,7 +853,7 @@ class Solver implements ffi.Finalizable {
     final p = pointer;
     checkLength(integrality.length, cols.length, 'integrality');
     withIndexSet(cols, Highs_getNumCol(p), 'cols', (arena, count, setPtr) {
-      final integralityPtr = copyEnumList(arena, integrality);
+      final integralityPtr = copyEnumList(arena, integrality, (e) => e.value);
       checkStatus(
         Highs_changeColsIntegralityBySet(p, count, setPtr, integralityPtr),
         'Highs_changeColsIntegralityBySet',
@@ -1114,27 +1120,29 @@ class Solver implements ffi.Finalizable {
   /// Solves a feasibility relaxation of the incumbent model by minimizing a
   /// weighted sum of bound and constraint violations.
   ///
-  /// Global penalties default to `-1.0` (relaxation disabled). Negative
-  /// penalties forbid relaxing the corresponding bound, `0.0` allows free
-  /// relaxation, and positive finite values set the linear violation weight.
-  /// When provided, [localLowerPenalty] (length [numCol]), [localUpperPenalty]
+  /// Global penalties default to `null` (relaxation disabled). When non-null,
+  /// global penalties must be finite and non-negative (`0.0` allows free
+  /// relaxation, positive values set the linear violation weight). When
+  /// provided, [localLowerPenalty] (length [numCol]), [localUpperPenalty]
   /// (length [numCol]), and [localRhsPenalty] (length [numRow]) override the
-  /// corresponding global penalty.
+  /// corresponding global penalty; negative entries in a local penalty list
+  /// forbid relaxing that specific bound.
   ///
-  /// Throws an [ArgumentError] if any penalty is `NaN` or `+double.infinity`,
-  /// or if any local penalty list has a mismatched length. Throws a
-  /// [HighsException] if no finite bounds are relaxable, if the partially
-  /// relaxed problem remains infeasible, or if the native call otherwise fails
-  /// (restoring the original model in all cases).
+  /// Throws an [ArgumentError] if any global penalty is negative or non-finite,
+  /// if any local penalty entry is `NaN` or `+double.infinity`, or if any local
+  /// penalty list has a mismatched length. Throws a [HighsException] if no
+  /// finite bounds are relaxable, if the partially relaxed problem remains
+  /// infeasible, or if the native call otherwise fails (restoring the original
+  /// model in all cases).
   ///
   /// Supports both LP and MIP models. The original model and [modelStatus] are
   /// restored afterward, while [basis] is invalidated until the next [run];
   /// inspect [solution] (primal `colValue`/`rowValue`; duals are `null`) and
   /// [objectiveValue] (total weighted violation) for the relaxed result.
   void feasibilityRelaxation({
-    double globalLowerPenalty = -1.0,
-    double globalUpperPenalty = -1.0,
-    double globalRhsPenalty = -1.0,
+    double? globalLowerPenalty,
+    double? globalUpperPenalty,
+    double? globalRhsPenalty,
     List<double>? localLowerPenalty,
     List<double>? localUpperPenalty,
     List<double>? localRhsPenalty,
@@ -1143,13 +1151,15 @@ class Solver implements ffi.Finalizable {
     final nCol = Highs_getNumCol(p);
     final nRow = Highs_getNumRow(p);
     void checkAxis(
-      double global,
+      double? global,
       String globalName,
       List<double>? local,
       String localName,
       int dim,
     ) {
-      checkPenalty(global, globalName);
+      if (global != null) {
+        checkNonNegativeFinite(global, globalName);
+      }
       if (local != null) {
         checkLength(local.length, dim, localName);
         checkPenaltyList(local, localName);
@@ -1181,9 +1191,9 @@ class Solver implements ffi.Finalizable {
       checkStatus(
         Highs_feasibilityRelaxation(
           p,
-          globalLowerPenalty,
-          globalUpperPenalty,
-          globalRhsPenalty,
+          globalLowerPenalty ?? -1.0,
+          globalUpperPenalty ?? -1.0,
+          globalRhsPenalty ?? -1.0,
           copyDoubleList(arena, localLowerPenalty),
           copyDoubleList(arena, localUpperPenalty),
           copyDoubleList(arena, localRhsPenalty),
@@ -1215,8 +1225,8 @@ class Solver implements ffi.Finalizable {
     final nCol = Highs_getNumCol(p);
     final nRow = Highs_getNumRow(p);
     return using((arena) {
-      Float64List copy(ffi.Pointer<ffi.Double> ptr, int n) =>
-          n > 0 ? Float64List.fromList(ptr.asTypedList(n)) : Float64List(0);
+      List<double> view(ffi.Pointer<ffi.Double> ptr, int n) =>
+          n > 0 ? ptr.asTypedList(n) : const [];
 
       final colValuePtr = allocDoubleList(arena, nCol);
       final colDualPtr = hasDual ? allocDoubleList(arena, nCol) : ffi.nullptr;
@@ -1227,10 +1237,65 @@ class Solver implements ffi.Finalizable {
         'Highs_getSolution',
       );
       return Solution(
-        colValue: copy(colValuePtr, nCol),
-        colDual: hasDual ? copy(colDualPtr, nCol) : null,
-        rowValue: copy(rowValuePtr, nRow),
-        rowDual: hasDual ? copy(rowDualPtr, nRow) : null,
+        colValue: view(colValuePtr, nCol),
+        colDual: hasDual ? view(colDualPtr, nCol) : null,
+        rowValue: view(rowValuePtr, nRow),
+        rowDual: hasDual ? view(rowDualPtr, nRow) : null,
+      );
+    });
+  }
+
+  /// Sets a primal and/or dual warm-start [Solution] for the incumbent model.
+  ///
+  /// At least one component must be provided (`colValue` or `rowValue`
+  /// non-empty, or `colDual` or `rowDual` non-null), with lengths matching
+  /// [numCol] / [numRow] when present and all entries finite. HiGHS recomputes
+  /// `rowValue` and `colDual` automatically from `colValue` and `rowDual`.
+  ///
+  /// Clears any cached basis and solution until the next [run]. Infeasible
+  /// warm-start solutions are accepted without throwing (`kHighsStatusWarning`).
+  /// Passing a solution whose populated vectors all correspond to 0-length
+  /// model dimensions throws a [HighsException].
+  set solution(Solution value) {
+    final p = pointer;
+    final colValue = value.colValue;
+    final rowValue = value.rowValue;
+    final colDual = value.colDual;
+    final rowDual = value.rowDual;
+    if (colValue.isEmpty &&
+        rowValue.isEmpty &&
+        colDual == null &&
+        rowDual == null) {
+      throw ArgumentError('At least one solution vector must be provided.');
+    }
+    final nCol = Highs_getNumCol(p);
+    final nRow = Highs_getNumRow(p);
+    if (colValue.isNotEmpty) {
+      checkLength(colValue.length, nCol, 'solution.colValue');
+      checkFiniteList(colValue, 'solution.colValue');
+    }
+    if (rowValue.isNotEmpty) {
+      checkLength(rowValue.length, nRow, 'solution.rowValue');
+      checkFiniteList(rowValue, 'solution.rowValue');
+    }
+    if (colDual != null) {
+      checkLength(colDual.length, nCol, 'solution.colDual');
+      checkFiniteList(colDual, 'solution.colDual');
+    }
+    if (rowDual != null) {
+      checkLength(rowDual.length, nRow, 'solution.rowDual');
+      checkFiniteList(rowDual, 'solution.rowDual');
+    }
+    using((arena) {
+      checkStatus(
+        Highs_setSolution(
+          p,
+          copyDoubleList(arena, colValue),
+          copyDoubleList(arena, rowValue),
+          copyDoubleList(arena, colDual),
+          copyDoubleList(arena, rowDual),
+        ),
+        'Highs_setSolution',
       );
     });
   }
@@ -1239,9 +1304,9 @@ class Solver implements ffi.Finalizable {
   ///
   /// Throws a [HighsException] when no valid basis exists (for example, before
   /// [run] has been called, after solving a MIP, or after [setLogicalBasis]).
-  /// After [setBasis], this getter becomes readable immediately (reflecting any
-  /// repairs HiGHS applied to an alien basis), while `info.basisValidity` is
-  /// updated on the next [run].
+  /// After assigning [basis], this getter becomes readable immediately
+  /// (reflecting any repairs HiGHS applied to an alien basis), while
+  /// `info.basisValidity` is updated on the next [run].
   Basis get basis {
     final p = pointer;
     final nCol = Highs_getNumCol(p);
@@ -1257,21 +1322,22 @@ class Solver implements ffi.Finalizable {
     });
   }
 
-  /// Sets a warm-start LP [basis] for the incumbent model.
+  /// Sets a warm-start LP [Basis] for the incumbent model.
   ///
-  /// `basis.colStatus` must have length [numCol] and `basis.rowStatus` must
+  /// `value.colStatus` must have length [numCol] and `value.rowStatus` must
   /// have length [numRow]. HiGHS may repair an alien user-supplied basis so it
-  /// is structurally valid. After this call, [Solver.basis] becomes readable
-  /// immediately, while `info.basisValidity` is updated on the next [run].
-  void setBasis(Basis basis) {
+  /// is structurally valid. After assigning this setter, [basis] becomes
+  /// readable immediately, while `info.basisValidity` is updated on the next
+  /// [run].
+  set basis(Basis value) {
     final p = pointer;
-    final colStatus = basis.colStatus;
-    final rowStatus = basis.rowStatus;
+    final colStatus = value.colStatus;
+    final rowStatus = value.rowStatus;
     checkLength(colStatus.length, Highs_getNumCol(p), 'basis.colStatus');
     checkLength(rowStatus.length, Highs_getNumRow(p), 'basis.rowStatus');
     using((arena) {
-      final colPtr = copyEnumList(arena, colStatus);
-      final rowPtr = copyEnumList(arena, rowStatus);
+      final colPtr = copyEnumList(arena, colStatus, (e) => e.value);
+      final rowPtr = copyEnumList(arena, rowStatus, (e) => e.value);
       checkStatus(Highs_setBasis(p, colPtr, rowPtr), 'Highs_setBasis');
     });
   }
@@ -1280,46 +1346,6 @@ class Solver implements ffi.Finalizable {
   /// basis (allowing presolve to run).
   void setLogicalBasis() {
     checkStatus(Highs_setLogicalBasis(pointer), 'Highs_setLogicalBasis');
-  }
-
-  /// Sets a primal and/or dual warm-start solution for the incumbent model.
-  ///
-  /// At least one of [colValue] (length [numCol]) or [rowDual] (length
-  /// [numRow]) must be non-null, and all values must be finite. HiGHS
-  /// recomputes `rowValue` and `colDual` automatically from [colValue] and
-  /// [rowDual].
-  ///
-  /// Clears any cached basis and solution until the next [run]. Infeasible
-  /// warm-start solutions are accepted without throwing (`kHighsStatusWarning`).
-  /// Passing a vector whose corresponding model dimension is `0` throws a
-  /// [HighsException].
-  void setSolution({List<double>? colValue, List<double>? rowDual}) {
-    final p = pointer;
-    if (colValue == null && rowDual == null) {
-      throw ArgumentError(
-        'At least one of colValue or rowDual must be non-null.',
-      );
-    }
-    if (colValue != null) {
-      checkLength(colValue.length, Highs_getNumCol(p), 'colValue');
-      checkFiniteList(colValue, 'colValue');
-    }
-    if (rowDual != null) {
-      checkLength(rowDual.length, Highs_getNumRow(p), 'rowDual');
-      checkFiniteList(rowDual, 'rowDual');
-    }
-    using((arena) {
-      checkStatus(
-        Highs_setSolution(
-          p,
-          copyDoubleList(arena, colValue),
-          ffi.nullptr,
-          ffi.nullptr,
-          copyDoubleList(arena, rowDual),
-        ),
-        'Highs_setSolution',
-      );
-    });
   }
 
   /// Sets a partial primal warm-start solution for the columns in [cols].
@@ -1334,19 +1360,19 @@ class Solver implements ffi.Finalizable {
     required List<double> values,
   }) {
     final p = pointer;
-    checkLength(values.length, cols.length, 'values');
-    checkFiniteList(values, 'values');
-    withIndexSet(cols, Highs_getNumCol(p), 'cols', (arena, count, colsPtr) {
-      checkStatus(
-        Highs_setSparseSolution(
-          p,
-          count,
-          colsPtr,
-          copyDoubleList(arena, values),
-        ),
-        'Highs_setSparseSolution',
-      );
-    });
+    withSparseEntry(
+      cols,
+      values,
+      Highs_getNumCol(p),
+      (count, colsPtr, valuesPtr) {
+        checkStatus(
+          Highs_setSparseSolution(p, count, colsPtr, valuesPtr),
+          'Highs_setSparseSolution',
+        );
+      },
+      indicesName: 'cols',
+      skipEmpty: true,
+    );
   }
 
   /// Reads a model from [path] (such as `.mps` or `.lp` format) into this
@@ -1434,7 +1460,7 @@ class Solver implements ffi.Finalizable {
   void setColName(int col, String name) => _setIndexedName(
     col,
     'col',
-    Highs_getNumCol(pointer),
+    Highs_getNumCol,
     name,
     Highs_passColName,
     'Highs_passColName',
@@ -1478,7 +1504,7 @@ class Solver implements ffi.Finalizable {
   void setRowName(int row, String name) => _setIndexedName(
     row,
     'row',
-    Highs_getNumRow(pointer),
+    Highs_getNumRow,
     name,
     Highs_passRowName,
     'Highs_passRowName',
@@ -1530,13 +1556,13 @@ class Solver implements ffi.Finalizable {
   void _setIndexedName(
     int index,
     String indexName,
-    int dim,
+    int Function(ffi.Pointer<ffi.Void> p) getDim,
     String value,
     int Function(ffi.Pointer<ffi.Void> p, int i, ffi.Pointer<ffi.Char> ptr) fn,
     String operation,
   ) {
     final p = pointer;
-    checkIndex(index, dim, indexName);
+    checkIndex(index, getDim(p), indexName);
     withNativeString(
       value,
       (ptr) => fn(p, index, ptr),
@@ -1550,24 +1576,14 @@ class Solver implements ffi.Finalizable {
   /// Typed read-only accessors for HiGHS solver info.
   Info get info => Info._(this);
 
-  int _getIntInfo(String info) => _withNativeName(info, (p, arena, infoPtr) {
-    final valuePtr = arena<HighsInt>();
-    checkStatus(
-      Highs_getIntInfoValue(p, infoPtr, valuePtr),
-      'Highs_getIntInfoValue',
-    );
-    return valuePtr.value;
-  });
+  int _getIntInfo(String info) =>
+      _getIntByName(info, Highs_getIntInfoValue, 'Highs_getIntInfoValue');
 
-  double _getDoubleInfo(String info) =>
-      _withNativeName(info, (p, arena, infoPtr) {
-        final valuePtr = arena<ffi.Double>();
-        checkStatus(
-          Highs_getDoubleInfoValue(p, infoPtr, valuePtr),
-          'Highs_getDoubleInfoValue',
-        );
-        return valuePtr.value;
-      });
+  double _getDoubleInfo(String info) => _getDoubleByName(
+    info,
+    Highs_getDoubleInfoValue,
+    'Highs_getDoubleInfoValue',
+  );
 
   int _getInt64Info(String info) => _withNativeName(info, (p, arena, infoPtr) {
     final valuePtr = arena<ffi.Int64>();

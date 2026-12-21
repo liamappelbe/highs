@@ -25,8 +25,8 @@ void main() {
       expect(defaulted.weight, equals(1.0));
       expect(defaulted.offset, equals(0.0));
       expect(defaulted.coefficients, equals([2.0, -3.0]));
-      expect(defaulted.absTolerance, equals(-1.0));
-      expect(defaulted.relTolerance, equals(-1.0));
+      expect(defaulted.absTolerance, isNull);
+      expect(defaulted.relTolerance, isNull);
       expect(defaulted.priority, equals(0));
 
       final explicit = LinearObjective(
@@ -75,17 +75,17 @@ void main() {
     });
 
     test('validates absTolerance and relTolerance bounds', () {
-      // Negative values (including -infinity) and finite >= 0 are allowed.
+      // Null and finite >= 0 are allowed.
       final allowed = LinearObjective(
         weight: 1.0,
         coefficients: [1.0],
-        absTolerance: -double.infinity,
+        absTolerance: null,
         relTolerance: 0.0,
       );
-      expect(allowed.absTolerance, equals(-double.infinity));
+      expect(allowed.absTolerance, isNull);
       expect(allowed.relTolerance, equals(0.0));
 
-      for (final bad in [double.nan, double.infinity]) {
+      for (final bad in [-1.0, -double.infinity, double.nan, double.infinity]) {
         expect(
           () => LinearObjective(
             weight: 1.0,

@@ -12,7 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import 'util.dart';
+/// @docImport 'solver.dart';
+library;
+
+import 'types.dart';
 
 /// Immutable column and row basis status vectors for a [Solver] LP basis.
 class Basis {

@@ -2621,17 +2621,16 @@ HighsStatus Highs::elasticityFilter(const double global_lower_penalty,
         original_num_col, original_num_row, original_sense, original_col_cost,
         original_col_lower, original_col_upper, original_integrality);
   }
-  iis.valid_ = true;
-  iis.status_ = this->info_.objective_function_value > 0
-                    ? kIisModelStatusReducible
-                    : kIisModelStatusFeasible;
   if (!get_iis) {
-    this->iis_ = iis;
     return elasticityFilterReturn(
         HighsStatus::kOk, original_model_name, original_model_status,
         original_num_col, original_num_row, original_sense, original_col_cost,
         original_col_lower, original_col_upper, original_integrality);
   }
+  iis.valid_ = true;
+  iis.status_ = this->info_.objective_function_value > 0
+                    ? kIisModelStatusReducible
+                    : kIisModelStatusFeasible;
   // If getting an (I)IS, assume no elastic columns, so no additional rows
   assert(!has_elastic_columns);
   assert(has_elastic_rows);
