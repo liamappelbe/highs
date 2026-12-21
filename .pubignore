@@ -3,14 +3,14 @@
 !*/**
 
 # Exclude local build artifacts, git metadata, and pub cache.
-.dart_tool/
-.git/
-.github/
-build/
-pubspec.lock
+/.dart_tool/
+/.git/
+/.github/
+/build/
+/pubspec.lock
 
 # Exclude package tools, codegen headers, patches, and publishing docs.
-PUBLISHING.md
-src/
-third_party/patches/
-tool/
+/PUBLISHING.md
+/src/
+/third_party/patches/
+/tool/

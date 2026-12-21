@@ -34,9 +34,6 @@ void main(List<String> args) async {
 
     if (localBuild || !assetFile.existsSync()) {
       print('highs: Building from source with CMake (local_build=$localBuild)');
-      if (!localBuild) {
-        output.dependencies.add(assetUri);
-      }
       await runBuild(input, output);
     } else {
       print('highs: Using prebuilt asset ${assetUri.toFilePath()}');
