@@ -1,3 +1,7 @@
+## 1.0.1
+
+- Fix a minor issue where the published package was missing lib/src/.
+
 ## 1.0.0
 
 - Initial release with Dart FFI bindings and high-level API for HiGHS v1.16.1.
