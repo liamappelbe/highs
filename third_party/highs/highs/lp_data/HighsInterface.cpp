@@ -2332,7 +2332,15 @@ HighsStatus Highs::elasticityFilter(const double global_lower_penalty,
   const bool has_local_rhs_penalty = local_rhs_penalty;
   const bool has_global_elastic_rhs = global_rhs_penalty >= 0;
   const bool has_elastic_rows = has_local_rhs_penalty || has_global_elastic_rhs;
-  assert(has_elastic_columns || has_elastic_rows);
+  if (!(has_elastic_columns || has_elastic_rows)) {
+    highsLogUser(options_.log_options, HighsLogType::kError,
+                 "Elasticity filter requires at least one elastic bound\n");
+    this->iis_ = iis;
+    return elasticityFilterReturn(
+        HighsStatus::kError, original_model_name, original_model_status,
+        original_num_col, original_num_row, original_sense, original_col_cost,
+        original_col_lower, original_col_upper, original_integrality);
+  }
 
   const HighsInt col_ecol_offset = lp.num_col_;
   if (has_elastic_columns) {
@@ -2363,9 +2371,11 @@ HighsStatus Highs::elasticityFilter(const double global_lower_penalty,
       const double upper_penalty = has_local_upper_penalty
                                        ? local_upper_penalty[iCol]
                                        : global_upper_penalty;
-      // Infinite upper bound and negative lower penalty implies that the
-      // bounds cannot be violated
-      if (lower <= -kHighsInf && upper_penalty < 0) continue;
+      // Infinite lower bound and negative upper penalty, or negative penalties
+      // on both bounds, implies that the bounds cannot be violated
+      if ((lower <= -kHighsInf && upper_penalty < 0) ||
+          (lower_penalty < 0 && upper_penalty < 0))
+        continue;
       erow_lower.push_back(lower);
       erow_upper.push_back(upper);
       if (has_col_names)
@@ -2534,6 +2544,16 @@ HighsStatus Highs::elasticityFilter(const double global_lower_penalty,
     }
   }
 
+  if (evar_ix == original_num_col) {
+    highsLogUser(options_.log_options, HighsLogType::kError,
+                 "Elasticity filter found no finite relaxable bounds\n");
+    this->iis_ = iis;
+    return elasticityFilterReturn(
+        HighsStatus::kError, original_model_name, original_model_status,
+        original_num_col, original_num_row, original_sense, original_col_cost,
+        original_col_lower, original_col_upper, original_integrality);
+  }
+
   if (write_model) this->writeModel("elastic.mps");
   // Initial logging
   if (get_iis) {
@@ -2584,9 +2604,23 @@ HighsStatus Highs::elasticityFilter(const double global_lower_penalty,
         original_col_lower, original_col_upper, original_integrality);
   }
   if (kIisDevReport) this->writeSolution("", kSolutionStylePretty);
-  // Model status should be optimal, unless model is unbounded
-  assert(this->model_status_ == HighsModelStatus::kOptimal ||
-         this->model_status_ == HighsModelStatus::kUnbounded);
+  // Model status should be optimal, unless model is unbounded. If a partial
+  // relaxation remains infeasible (or ends in another non-optimal status),
+  // restore the original model and report an error instead of returning a
+  // bogus solution.
+  if (this->model_status_ != HighsModelStatus::kOptimal &&
+      this->model_status_ != HighsModelStatus::kUnbounded) {
+    highsLogUser(options_.log_options, HighsLogType::kError,
+                 "Elasticity filter failed with model status %s\n",
+                 this->modelStatusToString(this->model_status_).c_str());
+    iis.valid_ = false;
+    iis.status_ = kIisModelStatusUnknown;
+    this->iis_ = iis;
+    return elasticityFilterReturn(
+        HighsStatus::kError, original_model_name, original_model_status,
+        original_num_col, original_num_row, original_sense, original_col_cost,
+        original_col_lower, original_col_upper, original_integrality);
+  }
   iis.valid_ = true;
   iis.status_ = this->info_.objective_function_value > 0
                     ? kIisModelStatusReducible

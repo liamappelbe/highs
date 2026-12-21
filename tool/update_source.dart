@@ -107,6 +107,33 @@ void _pruneExtractedSource(Directory root) {
   }
 }
 
+void _applyPatches(Directory packageRoot) {
+  final patchesDir = Directory.fromUri(
+    packageRoot.uri.resolve('third_party/patches/'),
+  );
+  if (!patchesDir.existsSync()) return;
+  final patches =
+      patchesDir
+          .listSync()
+          .whereType<File>()
+          .where((f) => f.path.endsWith('.patch'))
+          .toList()
+        ..sort((a, b) {
+          final aName = a.uri.pathSegments.last;
+          final bName = b.uri.pathSegments.last;
+          return aName.compareTo(bName);
+        });
+  for (final patch in patches) {
+    final patchName = patch.uri.pathSegments.last;
+    print('Applying patch $patchName...');
+    _runOrThrow('git', [
+      'apply',
+      '--directory=third_party/highs',
+      patch.path,
+    ], workingDirectory: packageRoot.path);
+  }
+}
+
 Future<void> _downloadFile(Uri uri, File destination) async {
   final client = HttpClient();
   try {
@@ -162,6 +189,8 @@ Future<void> _downloadSource(Directory packageRoot) async {
       }
     }
 
+    _applyPatches(packageRoot);
+
     print('HiGHS source successfully updated at ${targetDir.path}.');
   } finally {
     if (tempDir.existsSync()) {
@@ -215,8 +244,16 @@ void _generateFromCpp({
   stdout.writeln('Generated ${outputFile.path}.');
 }
 
-String _runOrThrow(String executable, List<String> args) {
-  final result = Process.runSync(executable, args);
+String _runOrThrow(
+  String executable,
+  List<String> args, {
+  String? workingDirectory,
+}) {
+  final result = Process.runSync(
+    executable,
+    args,
+    workingDirectory: workingDirectory,
+  );
   if (result.exitCode != 0) {
     throw ProcessException(
       executable,

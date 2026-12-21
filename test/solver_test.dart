@@ -2757,9 +2757,8 @@ void main() {
 
         final iis = mip.getIis();
         // HiGHS LP IIS validation (lpOk) finds the LP relaxation feasible and
-        // returns kHighsStatusWarning without populating col_status/row_status.
-        // The two-call guard avoids the upstream C API OOB read and surfaces
-        // null status lists.
+        // returns kHighsStatusWarning without populating col_status/row_status;
+        // getIis() surfaces null status lists safely.
         expect(iis.colStatus, isNull);
         expect(iis.rowStatus, isNull);
       });
@@ -2931,23 +2930,35 @@ void main() {
         () {
           final lp = createNonTrivialInfeasibleLp(); // 3 cols, 3 rows
 
-          // All penalties negative (default and explicit).
-          expect(() => lp.feasibilityRelaxation(), throwsArgumentError);
+          // All penalties negative (default and explicit) -> HighsException
+          // with the original model left intact.
+          expect(
+            () => lp.feasibilityRelaxation(),
+            throwsA(isA<HighsException>()),
+          );
           expect(
             () => lp.feasibilityRelaxation(
               globalLowerPenalty: -1.0,
               globalUpperPenalty: -double.infinity,
               globalRhsPenalty: -2.0,
             ),
-            throwsArgumentError,
+            throwsA(isA<HighsException>()),
           );
           expect(
             () => lp.feasibilityRelaxation(
               globalRhsPenalty: 1.0,
               localRhsPenalty: [-1.0, -1.0, -1.0],
             ),
-            throwsArgumentError,
+            throwsA(isA<HighsException>()),
           );
+          expect(
+            () =>
+                lp.feasibilityRelaxation(localLowerPenalty: [-1.0, -1.0, -1.0]),
+            throwsA(isA<HighsException>()),
+          );
+          expect(lp.numCol, equals(3));
+          expect(lp.numRow, equals(3));
+          expect(lp.run(), equals(ModelStatus.infeasible));
 
           // NaN and +infinity global and local penalties (including when an
           // earlier axis is already valid, verifying no short-circuiting).
@@ -3006,16 +3017,21 @@ void main() {
           noRows.addCol(cost: 1.0, lower: 0.0, upper: 1.0);
           expect(
             () => noRows.feasibilityRelaxation(globalRhsPenalty: 1.0),
-            throwsArgumentError,
+            throwsA(isA<HighsException>()),
           );
+          expect(noRows.numCol, equals(1));
+          expect(noRows.numRow, equals(0));
+          expect(noRows.run(), equals(ModelStatus.optimal));
 
           // 0-col model with only column penalty -> no relaxable bound.
           final noCols = _createSolver(silent: true);
           noCols.addRow(lower: 1.0, upper: 2.0);
           expect(
             () => noCols.feasibilityRelaxation(globalLowerPenalty: 1.0),
-            throwsArgumentError,
+            throwsA(isA<HighsException>()),
           );
+          expect(noCols.numCol, equals(0));
+          expect(noCols.numRow, equals(1));
 
           // Empty 0x0 model -> no relaxable bound even with global penalties.
           final empty = _createSolver(silent: true);
@@ -3025,8 +3041,61 @@ void main() {
               globalUpperPenalty: 1.0,
               globalRhsPenalty: 1.0,
             ),
-            throwsArgumentError,
+            throwsA(isA<HighsException>()),
           );
+          expect(empty.numCol, equals(0));
+          expect(empty.numRow, equals(0));
+        },
+      );
+
+      test(
+        'feasibilityRelaxation throws HighsException and restores model when '
+        'partial relaxation remains infeasible',
+        () {
+          // 0 <= x <= 1, row 0: x >= 2, row 1: x >= 3.
+          // Relaxing only row 0 leaves row 1 conflicting with 0 <= x <= 1.
+          final lp = _createSolver(silent: true);
+          lp.passLp(
+            colCost: [2.0],
+            colLower: [0.0],
+            colUpper: [1.0],
+            rowLower: [2.0, 3.0],
+            rowUpper: [double.infinity, double.infinity],
+            a: Matrix.fromDense([
+              [1.0],
+              [1.0],
+            ]),
+          );
+          expect(lp.run(), equals(ModelStatus.infeasible));
+
+          expect(
+            () => lp.feasibilityRelaxation(localRhsPenalty: [1.0, -1.0]),
+            throwsA(isA<HighsException>()),
+          );
+
+          // Original model dimensions, status, bounds, and costs are restored,
+          // and no bogus primal solution is exposed.
+          expect(lp.numCol, equals(1));
+          expect(lp.numRow, equals(2));
+          expect(lp.numNz, equals(2));
+          expect(lp.modelStatus, equals(ModelStatus.infeasible));
+          expect(() => lp.solution, throwsA(isA<HighsException>()));
+
+          // Subsequent run() and full relaxation still solve the original model
+          // (proving colUpper == 1.0 and rowLower == [2.0, 3.0]).
+          expect(lp.run(), equals(ModelStatus.infeasible));
+          lp.feasibilityRelaxation(globalRhsPenalty: 1.0);
+          expect(lp.objectiveValue, closeTo(3.0, 1e-6));
+          expect(lp.solution.colValue[0], closeTo(1.0, 1e-6));
+
+          // Making rows feasible and maximizing confirms colCost == 2.0 and
+          // colUpper == 1.0 were restored (not left zeroed or freed).
+          lp.changeRowBounds(0, lower: 0.0, upper: 10.0);
+          lp.changeRowBounds(1, lower: 0.0, upper: 10.0);
+          lp.objectiveSense = ObjectiveSense.maximize;
+          expect(lp.run(), equals(ModelStatus.optimal));
+          expect(lp.solution.colValue[0], closeTo(1.0, 1e-6));
+          expect(lp.objectiveValue, closeTo(2.0, 1e-6));
         },
       );
     });

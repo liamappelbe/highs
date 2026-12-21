@@ -1058,10 +1058,9 @@ class Solver implements ffi.Finalizable {
       final colBoundPtr = allocIntList(arena, nCol);
       final rowIndexPtr = allocIntList(arena, nRow);
       final rowBoundPtr = allocIntList(arena, nRow);
+      final colStatusPtr = allocIntList(arena, nCol);
+      final rowStatusPtr = allocIntList(arena, nRow);
 
-      // Pass null for col_status/row_status on the first call to avoid an
-      // upstream HiGHS OOB vector read when LP IIS computation fails with
-      // kHighsStatusWarning.
       final status = Highs_getIis(
         p,
         iisNumColPtr,
@@ -1070,8 +1069,8 @@ class Solver implements ffi.Finalizable {
         rowIndexPtr,
         colBoundPtr,
         rowBoundPtr,
-        ffi.nullptr,
-        ffi.nullptr,
+        colStatusPtr,
+        rowStatusPtr,
       );
       checkStatus(status, 'Highs_getIis');
 
@@ -1095,41 +1094,19 @@ class Solver implements ffi.Finalizable {
         rowBound.add(IisBoundStatus.fromValue(bound));
       }
 
-      List<IisStatus>? colStatus;
-      List<IisStatus>? rowStatus;
-      if (status == kHighsStatusOk) {
-        if (nCol == 0 && nRow == 0) {
-          colStatus = const [];
-          rowStatus = const [];
-        } else {
-          final colStatusPtr = allocIntList(arena, nCol);
-          final rowStatusPtr = allocIntList(arena, nRow);
-          checkStatus(
-            Highs_getIis(
-              p,
-              iisNumColPtr,
-              iisNumRowPtr,
-              ffi.nullptr,
-              ffi.nullptr,
-              ffi.nullptr,
-              ffi.nullptr,
-              colStatusPtr,
-              rowStatusPtr,
-            ),
-            'Highs_getIis',
-          );
-          colStatus = readEnumList(colStatusPtr, nCol, IisStatus.fromValue);
-          rowStatus = readEnumList(rowStatusPtr, nRow, IisStatus.fromValue);
-        }
-      }
-
+      // HiGHS only populates col_status/row_status on kHighsStatusOk.
+      final hasStatus = status == kHighsStatusOk;
       return Iis(
         colIndex: colIndex,
         rowIndex: rowIndex,
         colBound: colBound,
         rowBound: rowBound,
-        colStatus: colStatus,
-        rowStatus: rowStatus,
+        colStatus: hasStatus
+            ? readEnumList(colStatusPtr, nCol, IisStatus.fromValue)
+            : null,
+        rowStatus: hasStatus
+            ? readEnumList(rowStatusPtr, nRow, IisStatus.fromValue)
+            : null,
       );
     });
   }
@@ -1145,18 +1122,15 @@ class Solver implements ffi.Finalizable {
   /// corresponding global penalty.
   ///
   /// Throws an [ArgumentError] if any penalty is `NaN` or `+double.infinity`,
-  /// if any local penalty list has a mismatched length, or if no bound or
-  /// constraint in the model has a non-negative effective penalty. Throws a
-  /// [HighsException] if the native call fails.
+  /// or if any local penalty list has a mismatched length. Throws a
+  /// [HighsException] if no finite bounds are relaxable, if the partially
+  /// relaxed problem remains infeasible, or if the native call otherwise fails
+  /// (restoring the original model in all cases).
   ///
   /// Supports both LP and MIP models. The original model and [modelStatus] are
   /// restored afterward, while [basis] is invalidated until the next [run];
   /// inspect [solution] (primal `colValue`/`rowValue`; duals are `null`) and
   /// [objectiveValue] (total weighted violation) for the relaxed result.
-  ///
-  /// Warning (upstream HiGHS v1.16.1): ensure enough bounds or constraints
-  /// have non-negative penalties so the relaxed problem is feasible. A partial
-  /// relaxation that remains infeasible can crash upstream HiGHS.
   void feasibilityRelaxation({
     double globalLowerPenalty = -1.0,
     double globalUpperPenalty = -1.0,
@@ -1168,7 +1142,7 @@ class Solver implements ffi.Finalizable {
     final p = pointer;
     final nCol = Highs_getNumCol(p);
     final nRow = Highs_getNumRow(p);
-    bool checkAxis(
+    void checkAxis(
       double global,
       String globalName,
       List<double>? local,
@@ -1180,34 +1154,29 @@ class Solver implements ffi.Finalizable {
         checkLength(local.length, dim, localName);
         checkPenaltyList(local, localName);
       }
-      return dim > 0 &&
-          (local != null ? local.any((v) => v >= 0) : global >= 0);
     }
 
-    final lowerOk = checkAxis(
+    checkAxis(
       globalLowerPenalty,
       'globalLowerPenalty',
       localLowerPenalty,
       'localLowerPenalty',
       nCol,
     );
-    final upperOk = checkAxis(
+    checkAxis(
       globalUpperPenalty,
       'globalUpperPenalty',
       localUpperPenalty,
       'localUpperPenalty',
       nCol,
     );
-    final rhsOk = checkAxis(
+    checkAxis(
       globalRhsPenalty,
       'globalRhsPenalty',
       localRhsPenalty,
       'localRhsPenalty',
       nRow,
     );
-    if (!(lowerOk || upperOk || rhsOk)) {
-      throw ArgumentError('At least one penalty must be non-negative.');
-    }
     using((arena) {
       checkStatus(
         Highs_feasibilityRelaxation(

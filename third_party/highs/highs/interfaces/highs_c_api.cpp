@@ -1385,13 +1385,17 @@ HighsInt Highs_getIis(void* highs, HighsInt* iis_num_col, HighsInt* iis_num_row,
       row_bound[i] = iis.row_bound_[i];
     }
   }
-  if (col_status != nullptr) {
+  if (col_status != nullptr &&
+      iis.col_status_.size() >=
+          static_cast<size_t>(((Highs*)highs)->getLp().num_col_)) {
     for (size_t i = 0;
          i < static_cast<size_t>(((Highs*)highs)->getLp().num_col_); i++) {
       col_status[i] = iis.col_status_[i];
     }
   }
-  if (row_status != nullptr) {
+  if (row_status != nullptr &&
+      iis.row_status_.size() >=
+          static_cast<size_t>(((Highs*)highs)->getLp().num_row_)) {
     for (size_t i = 0;
          i < static_cast<size_t>(((Highs*)highs)->getLp().num_row_); i++) {
       row_status[i] = iis.row_status_[i];
