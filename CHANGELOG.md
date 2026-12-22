@@ -2,6 +2,8 @@
 
 - Add optional `integrality` parameter to `Solver.addVar`, `Solver.addVars`,
   `Solver.addCol`, and `Solver.addCols`.
+- Add `CsrMatrixBuilder` and `CscMatrixBuilder` for incremental compressed
+  sparse matrix construction.
 
 ## 1.0.1
 

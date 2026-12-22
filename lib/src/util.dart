@@ -23,7 +23,7 @@ import 'matrix.dart';
 import 'types.dart';
 
 const int _minInt32 = -0x80000000;
-const int _maxInt32 = 0x7fffffff;
+const int maxInt32 = 0x7fffffff;
 
 /// Throws a [HighsException] if [status] is neither [kHighsStatusOk] nor
 /// [kHighsStatusWarning].
@@ -36,8 +36,8 @@ void checkStatus(int status, String operation) {
 /// Throws a [RangeError] if [value] does not fit in a signed 32-bit integer
 /// (`HighsInt`).
 void checkInt32(int value, [String? name]) {
-  if (value < _minInt32 || value > _maxInt32) {
-    throw RangeError.range(value, _minInt32, _maxInt32, name);
+  if (value < _minInt32 || value > maxInt32) {
+    throw RangeError.range(value, _minInt32, maxInt32, name);
   }
 }
 

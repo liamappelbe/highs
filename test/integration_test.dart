@@ -3241,5 +3241,73 @@ void main() {
         },
       );
     });
+
+    group('CsrMatrixBuilder and CscMatrixBuilder', () {
+      test('CsrMatrixBuilder with passLp and addRows', () {
+        final highs = _createSolver();
+
+        final baseBuilder = CsrMatrixBuilder(cols: 2);
+        baseBuilder.addEntry(1, 1.0);
+        baseBuilder.endRow();
+        baseBuilder.addRow([0, 1], [1.0, 2.0]);
+
+        highs.passLp(
+          colCost: _canonicalColCost,
+          colLower: _canonicalColLower,
+          colUpper: _canonicalColUpper,
+          rowLower: [_canonicalRowLower[0], _canonicalRowLower[1]],
+          rowUpper: [_canonicalRowUpper[0], _canonicalRowUpper[1]],
+          a: baseBuilder.build(),
+          offset: _canonicalOffset,
+        );
+
+        final extraRowBuilder = CsrMatrixBuilder(cols: 2);
+        extraRowBuilder.addEntry(0, 3.0);
+        extraRowBuilder.addEntry(1, 2.0);
+        extraRowBuilder.endRow();
+        highs.addRows(
+          lower: [_canonicalRowLower[2]],
+          upper: [_canonicalRowUpper[2]],
+          a: extraRowBuilder.build(),
+        );
+
+        expect(highs.run(), equals(ModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(5.75, _tol));
+        final sol = highs.solution;
+        _expectVectorCloseTo(sol.colValue, [0.5, 2.25]);
+        _expectVectorCloseTo(sol.rowValue, [2.25, 5.0, 6.0]);
+      });
+
+      test('CscMatrixBuilder with addCols and passHessian', () {
+        final highs = _createSolver();
+        // Minimize x0^2 + x1^2 - 2*x0 - 4*x1 s.t. x0 + x1 >= 4, x0, x1 >= 0.
+        // Unique optimum: x = (1.5, 2.5), objective = -4.5.
+        highs.addRows(lower: [4.0], upper: [double.infinity]);
+
+        final colBuilder = CscMatrixBuilder(rows: 1);
+        colBuilder.addEntry(0, 1.0);
+        colBuilder.endCol();
+        colBuilder.addCol([0], [1.0]);
+
+        highs.addCols(
+          cost: [-2.0, -4.0],
+          lower: [0.0, 0.0],
+          upper: [double.infinity, double.infinity],
+          a: colBuilder.build(),
+        );
+
+        final hessianBuilder = CscMatrixBuilder(rows: 2);
+        hessianBuilder.addEntry(0, 2.0);
+        hessianBuilder.endCol();
+        hessianBuilder.addCol([1], [2.0]);
+        highs.passHessian(hessianBuilder.build());
+
+        expect(highs.run(), equals(ModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(-4.5, _tol));
+        final sol = highs.solution;
+        _expectVectorCloseTo(sol.colValue, [1.5, 2.5]);
+        _expectVectorCloseTo(sol.rowValue, [4.0]);
+      });
+    });
   });
 }

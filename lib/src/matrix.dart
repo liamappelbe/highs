@@ -304,3 +304,242 @@ class Matrix {
     );
   }
 }
+
+class _TypedBuffer<T extends num, L extends List<T>> {
+  static const int _initialCapacity = 16;
+
+  final L Function(int) _allocate;
+  L _data;
+  int _length = 0;
+
+  _TypedBuffer(this._allocate) : _data = _allocate(_initialCapacity);
+
+  int get length => _length;
+
+  T operator [](int index) => _data[index];
+
+  void add(T value) {
+    if (_length == _data.length) ensureCapacity(_length + 1);
+    _data[_length++] = value;
+  }
+
+  void ensureCapacity(int requiredCapacity) {
+    if (requiredCapacity <= _data.length) return;
+    var capacity = _data.length;
+    while (capacity < requiredCapacity) {
+      capacity *= 2;
+    }
+    _data = _allocate(capacity)..setRange(0, _length, _data);
+  }
+
+  L toList() => _allocate(_length)..setRange(0, _length, _data);
+}
+
+class _CompressedMatrixBuilder {
+  final MatrixFormat format;
+  final int minorDim;
+
+  final _TypedBuffer<int, Int32List> _start = _TypedBuffer(Int32List.new)
+    ..add(0);
+  final _TypedBuffer<int, Int32List> _index = _TypedBuffer(Int32List.new);
+  final _TypedBuffer<double, Float64List> _value = _TypedBuffer(
+    Float64List.new,
+  );
+  Set<int>? _seen;
+
+  _CompressedMatrixBuilder(this.format, this.minorDim)
+    : assert(minorDim >= 0 && minorDim <= maxInt32);
+
+  bool get _isColwise => format == MatrixFormat.colwise;
+
+  int get majorCount => _start.length - 1;
+  int get nnz => _value.length;
+  bool get _hasOpenSlice => _value.length > _start[_start.length - 1];
+
+  bool _assertUnique(int minor) => (_seen ??= <int>{}).add(minor);
+
+  bool _clearSeen() {
+    _seen?.clear();
+    return true;
+  }
+
+  void addEntry(int minor, double value) {
+    assert(minor >= 0 && minor < minorDim);
+    assert(value.isFinite);
+    assert(_value.length < maxInt32);
+    assert(_assertUnique(minor));
+    _index.add(minor);
+    _value.add(value);
+  }
+
+  int endSlice() {
+    final sliceIndex = majorCount;
+    assert(sliceIndex < maxInt32);
+    _start.add(_value.length);
+    assert(_clearSeen());
+    return sliceIndex;
+  }
+
+  int addSlice(List<int> indices, List<double> values) {
+    assert(!_hasOpenSlice);
+    assert(values.length == indices.length);
+    final count = indices.length;
+    final sliceIndex = majorCount;
+    assert(_value.length + count <= maxInt32);
+    assert(sliceIndex < maxInt32);
+    assert(() {
+      final seen = <int>{};
+      for (var i = 0; i < count; i++) {
+        final idx = indices[i];
+        if (idx < 0 || idx >= minorDim) return false;
+        if (!seen.add(idx)) return false;
+        if (!values[i].isFinite) return false;
+      }
+      return true;
+    }());
+
+    if (count > 0) {
+      final newLength = _value.length + count;
+      _index.ensureCapacity(newLength);
+      _value.ensureCapacity(newLength);
+      for (var i = 0; i < count; i++) {
+        _index.add(indices[i]);
+        _value.add(values[i]);
+      }
+    }
+
+    _start.add(_value.length);
+    return sliceIndex;
+  }
+
+  Matrix build() {
+    assert(!_hasOpenSlice);
+    return Matrix._(
+      rows: _isColwise ? minorDim : majorCount,
+      cols: _isColwise ? majorCount : minorDim,
+      format: format,
+      start: _start.toList(),
+      index: _index.toList(),
+      value: _value.toList(),
+    );
+  }
+}
+
+/// Incremental builder for a Compressed Sparse Row (CSR) [Matrix].
+///
+/// Entries are streamed row by row via [addEntry] followed by [endRow], or
+/// appended a full row at a time via [addRow]. Explicit `0.0` values are
+/// preserved, matching [Matrix.fromCsr].
+///
+/// Preconditions (bounds, finite values, distinct column indices per row,
+/// 32-bit `HighsInt` limits, and no uncommitted entries) are checked via
+/// `assert`s.
+class CsrMatrixBuilder {
+  final _CompressedMatrixBuilder _builder;
+
+  /// Creates a CSR matrix builder with a fixed column count [cols].
+  ///
+  /// Asserts that [cols] is non-negative and fits in a signed 32-bit integer.
+  CsrMatrixBuilder({required int cols})
+    : _builder = _CompressedMatrixBuilder(MatrixFormat.rowwise, cols);
+
+  /// Number of completed rows appended so far.
+  int get rows => _builder.majorCount;
+
+  /// Fixed number of columns.
+  int get cols => _builder.minorDim;
+
+  /// Number of entries appended so far, including any uncommitted entries in
+  /// the current open row.
+  int get nnz => _builder.nnz;
+
+  /// Appends an entry `(col, value)` to the current open row.
+  ///
+  /// Explicit `0.0` values are preserved. Asserts that [col] is in `[0, cols)`,
+  /// [col] has not already been added to the current row, [value] is finite,
+  /// and [nnz] fits in a signed 32-bit integer.
+  void addEntry(int col, double value) => _builder.addEntry(col, value);
+
+  /// Finalizes the current open row and returns its 0-based row index.
+  ///
+  /// Calling [endRow] with no entries since the previous row appends an empty
+  /// row. Asserts that the row count fits in a signed 32-bit integer.
+  int endRow() => _builder.endSlice();
+
+  /// Appends a complete row from [colIndices] and [values], returning its
+  /// 0-based row index.
+  ///
+  /// Explicit `0.0` values are preserved. Asserts that there are no uncommitted
+  /// entries from [addEntry], [colIndices] and [values] have equal length, all
+  /// column indices are distinct and in `[0, cols)`, all values are finite, and
+  /// [nnz] and [rows] fit in signed 32-bit integers.
+  int addRow(List<int> colIndices, List<double> values) =>
+      _builder.addSlice(colIndices, values);
+
+  /// Builds an immutable CSR [Matrix] snapshot of the completed rows.
+  ///
+  /// Non-destructive: further rows may be added after calling [build] without
+  /// affecting previously built matrices. Asserts that there are no uncommitted
+  /// entries from [addEntry].
+  Matrix build() => _builder.build();
+}
+
+/// Incremental builder for a Compressed Sparse Column (CSC) [Matrix].
+///
+/// Entries are streamed column by column via [addEntry] followed by [endCol],
+/// or appended a full column at a time via [addCol]. Explicit `0.0` values are
+/// preserved, matching [Matrix.fromCsc].
+///
+/// Preconditions (bounds, finite values, distinct row indices per column,
+/// 32-bit `HighsInt` limits, and no uncommitted entries) are checked via
+/// `assert`s.
+class CscMatrixBuilder {
+  final _CompressedMatrixBuilder _builder;
+
+  /// Creates a CSC matrix builder with a fixed row count [rows].
+  ///
+  /// Asserts that [rows] is non-negative and fits in a signed 32-bit integer.
+  CscMatrixBuilder({required int rows})
+    : _builder = _CompressedMatrixBuilder(MatrixFormat.colwise, rows);
+
+  /// Fixed number of rows.
+  int get rows => _builder.minorDim;
+
+  /// Number of completed columns appended so far.
+  int get cols => _builder.majorCount;
+
+  /// Number of entries appended so far, including any uncommitted entries in
+  /// the current open column.
+  int get nnz => _builder.nnz;
+
+  /// Appends an entry `(row, value)` to the current open column.
+  ///
+  /// Explicit `0.0` values are preserved. Asserts that [row] is in `[0, rows)`,
+  /// [row] has not already been added to the current column, [value] is finite,
+  /// and [nnz] fits in a signed 32-bit integer.
+  void addEntry(int row, double value) => _builder.addEntry(row, value);
+
+  /// Finalizes the current open column and returns its 0-based column index.
+  ///
+  /// Calling [endCol] with no entries since the previous column appends an
+  /// empty column. Asserts that the column count fits in a signed 32-bit
+  /// integer.
+  int endCol() => _builder.endSlice();
+
+  /// Appends a complete column from [rowIndices] and [values], returning its
+  /// 0-based column index.
+  ///
+  /// Explicit `0.0` values are preserved. Asserts that there are no uncommitted
+  /// entries from [addEntry], [rowIndices] and [values] have equal length, all
+  /// row indices are distinct and in `[0, rows)`, all values are finite, and
+  /// [nnz] and [cols] fit in signed 32-bit integers.
+  int addCol(List<int> rowIndices, List<double> values) =>
+      _builder.addSlice(rowIndices, values);
+
+  /// Builds an immutable CSC [Matrix] snapshot of the completed columns.
+  ///
+  /// Non-destructive: further columns may be added after calling [build]
+  /// without affecting previously built matrices. Asserts that there are no
+  /// uncommitted entries from [addEntry].
+  Matrix build() => _builder.build();
+}
