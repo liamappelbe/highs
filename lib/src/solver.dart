@@ -616,39 +616,83 @@ class Solver implements ffi.Finalizable {
     offset: offset,
   );
 
-  /// Adds a continuous ([VariableType.continuous]) variable with zero
-  /// objective cost and bounds `[lower, upper]`, returning its 0-based column
-  /// index.
+  static void _setRangeIntegrality(
+    ffi.Pointer<ffi.Void> p,
+    Arena arena,
+    int startCol,
+    List<VariableType>? integrality,
+  ) {
+    if (integrality == null ||
+        integrality.isEmpty ||
+        !integrality.any((v) => v != VariableType.continuous)) {
+      return;
+    }
+    final integralityPtr = copyEnumList(arena, integrality, (e) => e.value);
+    checkStatus(
+      Highs_changeColsIntegralityByRange(
+        p,
+        startCol,
+        startCol + integrality.length - 1,
+        integralityPtr,
+      ),
+      'Highs_changeColsIntegralityByRange',
+    );
+  }
+
+  /// Adds a variable with zero objective cost, bounds `[lower, upper]`, and
+  /// [integrality] (defaulting to [VariableType.continuous]), returning its
+  /// 0-based column index.
   ///
   /// Use [double.infinity] and `-double.infinity` for unbounded limits.
-  int addVar({required double lower, required double upper}) {
+  int addVar({
+    required double lower,
+    required double upper,
+    VariableType integrality = VariableType.continuous,
+  }) {
     final p = pointer;
     checkNotNaN(lower, 'lower');
     checkNotNaN(upper, 'upper');
     final index = Highs_getNumCol(p);
     checkStatus(Highs_addVar(p, lower, upper), 'Highs_addVar');
+    if (integrality != VariableType.continuous) {
+      checkStatus(
+        Highs_changeColIntegrality(p, index, integrality.value),
+        'Highs_changeColIntegrality',
+      );
+    }
     return index;
   }
 
-  /// Adds multiple continuous ([VariableType.continuous]) variables with zero
-  /// objective cost and bounds `[lower[i], upper[i]]`.
+  /// Adds multiple variables with zero objective cost, bounds
+  /// `[lower[i], upper[i]]`, and optional [integrality] types (defaulting to
+  /// [VariableType.continuous] for all added variables when omitted).
   ///
+  /// When provided, [integrality] must have the same length as [lower].
   /// Use [double.infinity] and `-double.infinity` for unbounded limits.
-  void addVars({required List<double> lower, required List<double> upper}) {
+  void addVars({
+    required List<double> lower,
+    required List<double> upper,
+    List<VariableType>? integrality,
+  }) {
     final p = pointer;
     final count = lower.length;
     checkBounds(lower, upper, count, 'lower.length');
+    if (integrality != null) {
+      checkLength(integrality.length, count, 'integrality');
+    }
+    final startCol = Highs_getNumCol(p);
     using((arena) {
       final lowerPtr = copyDoubleList(arena, lower);
       final upperPtr = copyDoubleList(arena, upper);
       checkStatus(Highs_addVars(p, count, lowerPtr, upperPtr), 'Highs_addVars');
+      _setRangeIntegrality(p, arena, startCol, integrality);
     });
   }
 
-  /// Adds a continuous ([VariableType.continuous]) column (variable) with
-  /// objective coefficient [cost], bounds `[lower, upper]`, and optional
-  /// sparse row entries ([indices], [values]), returning its 0-based column
-  /// index.
+  /// Adds a column (variable) with objective coefficient [cost], bounds
+  /// `[lower, upper]`, optional sparse row entries ([indices], [values]), and
+  /// [integrality] (defaulting to [VariableType.continuous]), returning its
+  /// 0-based column index.
   ///
   /// [indices] must contain distinct 0-based row indices in `[0, numRow)`,
   /// and [values] must have the same length with finite entries.
@@ -659,6 +703,7 @@ class Solver implements ffi.Finalizable {
     required double upper,
     List<int> indices = const [],
     List<double> values = const [],
+    VariableType integrality = VariableType.continuous,
   }) {
     final p = pointer;
     checkNotNaN(cost, 'cost');
@@ -675,25 +720,38 @@ class Solver implements ffi.Finalizable {
         'Highs_addCol',
       );
     });
+    if (integrality != VariableType.continuous) {
+      checkStatus(
+        Highs_changeColIntegrality(p, index, integrality.value),
+        'Highs_changeColIntegrality',
+      );
+    }
     return index;
   }
 
-  /// Adds multiple continuous ([VariableType.continuous]) columns (variables)
-  /// with objective coefficients [cost], bounds `[lower[i], upper[i]]`, and
-  /// optional sparse constraint matrix [a].
+  /// Adds multiple columns (variables) with objective coefficients [cost],
+  /// bounds `[lower[i], upper[i]]`, optional sparse constraint matrix [a], and
+  /// optional [integrality] types (defaulting to [VariableType.continuous] for
+  /// all added columns when omitted).
   ///
   /// When provided, [a] must have [MatrixFormat.colwise] format,
-  /// `a.rows == numRow`, and `a.cols == cost.length`.
+  /// `a.rows == numRow`, and `a.cols == cost.length`, and [integrality] must
+  /// have the same length as [cost].
   /// Use [double.infinity] and `-double.infinity` for unbounded limits.
   void addCols({
     required List<double> cost,
     required List<double> lower,
     required List<double> upper,
     Matrix? a,
+    List<VariableType>? integrality,
   }) {
     final p = pointer;
     final count = cost.length;
     checkNoNaN(cost, 'cost');
+    if (integrality != null) {
+      checkLength(integrality.length, count, 'integrality');
+    }
+    final startCol = Highs_getNumCol(p);
     withBatchBoundsAndMatrix(
       count: count,
       countName: 'cost.length',
@@ -718,6 +776,7 @@ class Solver implements ffi.Finalizable {
           ),
           'Highs_addCols',
         );
+        _setRangeIntegrality(p, arena, startCol, integrality);
       },
     );
   }

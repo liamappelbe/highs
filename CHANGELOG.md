@@ -1,3 +1,8 @@
+## 1.1.0-wip
+
+- Add optional `integrality` parameter to `Solver.addVar`, `Solver.addVars`,
+  `Solver.addCol`, and `Solver.addCols`.
+
 ## 1.0.1
 
 - Fix a minor issue where the published package was missing lib/src/.

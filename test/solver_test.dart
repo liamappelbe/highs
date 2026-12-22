@@ -1236,6 +1236,347 @@ void main() {
           matcher: throwsA(isA<HighsException>()),
         );
       });
+
+      test('addVar supports optional integrality for all VariableTypes and '
+          'MIP solving', () {
+        final highs = _createSolver(silent: true);
+
+        final c0 = highs.addVar(lower: 0.0, upper: 5.0);
+        final c1 = highs.addVar(
+          lower: 0.0,
+          upper: 5.0,
+          integrality: VariableType.integer,
+        );
+        final c2 = highs.addVar(
+          lower: 2.0,
+          upper: 5.0,
+          integrality: VariableType.semiContinuous,
+        );
+        final c3 = highs.addVar(
+          lower: 2.0,
+          upper: 5.0,
+          integrality: VariableType.semiInteger,
+        );
+        final c4 = highs.addVar(
+          lower: 0.0,
+          upper: 5.0,
+          integrality: VariableType.implicitInteger,
+        );
+
+        expect([c0, c1, c2, c3, c4], equals([0, 1, 2, 3, 4]));
+        expect(highs.getColIntegrality(c0), equals(VariableType.continuous));
+        expect(highs.getColIntegrality(c1), equals(VariableType.integer));
+        expect(
+          highs.getColIntegrality(c2),
+          equals(VariableType.semiContinuous),
+        );
+        expect(highs.getColIntegrality(c3), equals(VariableType.semiInteger));
+        expect(
+          highs.getColIntegrality(c4),
+          equals(VariableType.implicitInteger),
+        );
+
+        // Solve a MIP built via addVar + changeColCost:
+        // minimize x0 + x1 s.t. x0 + x1 >= 2.5, x0 continuous in [0, 1],
+        // x1 integer in [0, 5]. Optimal: x0 = 0.5, x1 = 2, obj = 2.5.
+        final mip = _createSolver(silent: true);
+        final x0 = mip.addVar(lower: 0.0, upper: 1.0);
+        final x1 = mip.addVar(
+          lower: 0.0,
+          upper: 5.0,
+          integrality: VariableType.integer,
+        );
+        mip.changeColsCost(cols: [x0, x1], cost: [1.0, 1.0]);
+        mip.addRow(lower: 2.5, indices: [x0, x1], values: [1.0, 1.0]);
+
+        expect(mip.getColIntegrality(x0), equals(VariableType.continuous));
+        expect(mip.getColIntegrality(x1), equals(VariableType.integer));
+        expect(mip.run(), equals(ModelStatus.optimal));
+        expect(mip.objectiveValue, closeTo(2.5, 1e-6));
+        final sol = mip.solution;
+        expect(sol.colValue[x0], closeTo(0.5, 1e-6));
+        expect(sol.colValue[x1], closeTo(2.0, 1e-6));
+        expect(sol.colDual, isNull);
+      });
+
+      test('addCol supports optional integrality with empty and populated '
+          'sparse entries', () {
+        // Row-first (populated indices/values) and empty sparse entries.
+        final highs = _createSolver(silent: true);
+        // minimize 10*x0 + 3*x1 + 2*x2
+        // s.t.     x0 + x1 >= 2.5  (row 0)
+        //          x0 in [0, 5] continuous
+        //          x1 in [0, 5] integer
+        //          x2 in [1, 4] semiInteger (empty sparse entries -> 0)
+        // Optimal: x0 = 0, x1 = 3, x2 = 0 -> obj = 9.0.
+        final r0 = highs.addRow(lower: 2.5);
+        final x0 = highs.addCol(
+          cost: 10.0,
+          lower: 0.0,
+          upper: 5.0,
+          indices: [r0],
+          values: [1.0],
+        );
+        final x1 = highs.addCol(
+          cost: 3.0,
+          lower: 0.0,
+          upper: 5.0,
+          indices: [r0],
+          values: [1.0],
+          integrality: VariableType.integer,
+        );
+        final x2 = highs.addCol(
+          cost: 2.0,
+          lower: 1.0,
+          upper: 4.0,
+          integrality: VariableType.semiInteger,
+        );
+
+        expect([x0, x1, x2], equals([0, 1, 2]));
+        expect(highs.getColIntegrality(x0), equals(VariableType.continuous));
+        expect(highs.getColIntegrality(x1), equals(VariableType.integer));
+        expect(highs.getColIntegrality(x2), equals(VariableType.semiInteger));
+
+        expect(highs.run(), equals(ModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(9.0, 1e-6));
+        final sol = highs.solution;
+        expect(sol.colValue[x0], closeTo(0.0, 1e-6));
+        expect(sol.colValue[x1], closeTo(3.0, 1e-6));
+        expect(sol.colValue[x2], closeTo(0.0, 1e-6));
+        expect(sol.colDual, isNull);
+      });
+
+      test('addVars supports optional integrality, empty and all-continuous '
+          'batches, and appending to existing LP and MIP models', () {
+        final highs = _createSolver(silent: true);
+
+        // Empty batch with explicit empty integrality.
+        highs.addVars(lower: const [], upper: const [], integrality: const []);
+        expect(highs.numCol, equals(0));
+
+        // Initial LP batch with integrality: null (cols 0, 1).
+        highs.addVars(lower: [0.0, 0.0], upper: [5.0, 5.0]);
+        // All-continuous batch appended onto LP (cols 2, 3).
+        highs.addVars(
+          lower: [0.0, 0.0],
+          upper: [5.0, 5.0],
+          integrality: [VariableType.continuous, VariableType.continuous],
+        );
+        // Verify model stays LP (duals available) when no non-continuous vars.
+        highs.changeColsCost(cols: [0, 1, 2, 3], cost: [1.0, 1.0, 1.0, 1.0]);
+        highs.addRow(lower: 1.5, indices: [0], values: [1.0]);
+        expect(highs.run(), equals(ModelStatus.optimal));
+        expect(highs.solution.colDual, isNotNull);
+
+        // Append mixed-type batch onto existing LP (startCol = 4: cols 4..6).
+        highs.addVars(
+          lower: [0.0, 2.0, 0.0],
+          upper: [5.0, 5.0, 5.0],
+          integrality: [
+            VariableType.integer,
+            VariableType.semiContinuous,
+            VariableType.implicitInteger,
+          ],
+        );
+        // Append another mixed batch onto existing MIP (startCol = 7: cols 7, 8).
+        highs.addVars(
+          lower: [0.0, 2.0],
+          upper: [5.0, 5.0],
+          integrality: [VariableType.continuous, VariableType.semiInteger],
+        );
+        // Append null integrality onto existing MIP (startCol = 9: col 9).
+        highs.addVars(lower: [0.0], upper: [5.0]);
+
+        expect(highs.numCol, equals(10));
+        expect(
+          [for (var i = 0; i < highs.numCol; i++) highs.getColIntegrality(i)],
+          equals([
+            VariableType.continuous,
+            VariableType.continuous,
+            VariableType.continuous,
+            VariableType.continuous,
+            VariableType.integer,
+            VariableType.semiContinuous,
+            VariableType.implicitInteger,
+            VariableType.continuous,
+            VariableType.semiInteger,
+            VariableType.continuous,
+          ]),
+        );
+
+        // Add constraint requiring col 4 (integer) >= 1.5 with cost 2.0.
+        highs.changeColCost(4, 2.0);
+        highs.addRow(lower: 1.5, indices: [4], values: [1.0]);
+        expect(highs.run(), equals(ModelStatus.optimal));
+        expect(highs.solution.colValue[0], closeTo(1.5, 1e-6));
+        expect(highs.solution.colValue[4], closeTo(2.0, 1e-6));
+        expect(highs.solution.colDual, isNull);
+      });
+
+      test('addCols supports optional integrality with null and CSC matrices '
+          'and appending to existing LP and MIP models', () {
+        final highs = _createSolver(silent: true);
+
+        // Empty batch with explicit empty integrality.
+        highs.addCols(
+          cost: const [],
+          lower: const [],
+          upper: const [],
+          integrality: const [],
+        );
+        expect(highs.numCol, equals(0));
+
+        // Create 2 rows first:
+        // row 0: >= 2.5
+        // row 1: >= 1.5
+        highs.addRows(
+          lower: [2.5, 1.5],
+          upper: [double.infinity, double.infinity],
+        );
+
+        // Initial LP batch with integrality: null and populated CSC (col 0).
+        highs.addCols(
+          cost: [10.0],
+          lower: [0.0],
+          upper: [5.0],
+          a: Matrix.fromDense([
+            [1.0],
+            [1.0],
+          ], format: MatrixFormat.colwise),
+        );
+        // All-continuous batch with a: null (col 1).
+        highs.addCols(
+          cost: [1.0],
+          lower: [0.0],
+          upper: [5.0],
+          integrality: [VariableType.continuous],
+        );
+        // Solve as LP: x0 = 2.5, x1 = 0 -> obj = 25.0, duals present.
+        expect(highs.run(), equals(ModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(25.0, 1e-6));
+        expect(highs.solution.colDual, isNotNull);
+
+        // Append mixed batch with populated CSC onto existing LP (cols 2, 3),
+        // transitioning the model from LP to MIP:
+        // col 2 (integer, cost 3.0) covers row 0 with coeff 1.0
+        // col 3 (continuous, cost 4.0) covers row 1 with coeff 1.0
+        highs.addCols(
+          cost: [3.0, 4.0],
+          lower: [0.0, 0.0],
+          upper: [5.0, 5.0],
+          a: Matrix.fromDense([
+            [1.0, 0.0],
+            [0.0, 1.0],
+          ], format: MatrixFormat.colwise),
+          integrality: [VariableType.integer, VariableType.continuous],
+        );
+
+        // Append another mixed batch with a: null onto existing MIP (cols 4, 5).
+        highs.addCols(
+          cost: [1.0, 2.0],
+          lower: [2.0, 2.0],
+          upper: [5.0, 5.0],
+          integrality: [VariableType.semiContinuous, VariableType.semiInteger],
+        );
+
+        expect(highs.numCol, equals(6));
+        expect(
+          [for (var i = 0; i < highs.numCol; i++) highs.getColIntegrality(i)],
+          equals([
+            VariableType.continuous,
+            VariableType.continuous,
+            VariableType.integer,
+            VariableType.continuous,
+            VariableType.semiContinuous,
+            VariableType.semiInteger,
+          ]),
+        );
+
+        // Optimal MIP: x0 = 0, x1 = 0, x2 = 3 (cost 9), x3 = 1.5 (cost 6),
+        // x4 = 0, x5 = 0 -> obj = 15.0.
+        expect(highs.run(), equals(ModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(15.0, 1e-6));
+        final sol = highs.solution;
+        expect(sol.colValue[0], closeTo(0.0, 1e-6));
+        expect(sol.colValue[1], closeTo(0.0, 1e-6));
+        expect(sol.colValue[2], closeTo(3.0, 1e-6));
+        expect(sol.colValue[3], closeTo(1.5, 1e-6));
+        expect(sol.colValue[4], closeTo(0.0, 1e-6));
+        expect(sol.colValue[5], closeTo(0.0, 1e-6));
+        expect(sol.colDual, isNull);
+      });
+
+      test('addVars and addCols validate integrality length without mutating '
+          'native state', () {
+        final highs = _createSolver(silent: true);
+        highs.addVar(lower: 0.0, upper: 1.0, integrality: VariableType.integer);
+        expect(highs.numCol, equals(1));
+
+        final integralityArgError = isA<ArgumentError>().having(
+          (e) => e.name,
+          'name',
+          'integrality',
+        );
+
+        // addVars: shorter, longer, and non-empty on empty bounds.
+        expect(
+          () => highs.addVars(
+            lower: [0.0, 0.0],
+            upper: [1.0, 1.0],
+            integrality: [VariableType.integer],
+          ),
+          throwsA(integralityArgError),
+        );
+        expect(
+          () => highs.addVars(
+            lower: [0.0],
+            upper: [1.0],
+            integrality: [VariableType.integer, VariableType.continuous],
+          ),
+          throwsA(integralityArgError),
+        );
+        expect(
+          () => highs.addVars(
+            lower: const [],
+            upper: const [],
+            integrality: [VariableType.integer],
+          ),
+          throwsA(integralityArgError),
+        );
+
+        // addCols: shorter, longer, and non-empty on empty costs.
+        expect(
+          () => highs.addCols(
+            cost: [1.0, 2.0],
+            lower: [0.0, 0.0],
+            upper: [1.0, 1.0],
+            integrality: [VariableType.integer],
+          ),
+          throwsA(integralityArgError),
+        );
+        expect(
+          () => highs.addCols(
+            cost: [1.0],
+            lower: [0.0],
+            upper: [1.0],
+            integrality: [VariableType.integer, VariableType.continuous],
+          ),
+          throwsA(integralityArgError),
+        );
+        expect(
+          () => highs.addCols(
+            cost: const [],
+            lower: const [],
+            upper: const [],
+            integrality: [VariableType.integer],
+          ),
+          throwsA(integralityArgError),
+        );
+
+        // Model state must be completely untouched.
+        expect(highs.numCol, equals(1));
+        expect(highs.getColIntegrality(0), equals(VariableType.integer));
+      });
     });
 
     group('in-place model modification', () {

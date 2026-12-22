@@ -1654,6 +1654,64 @@ void main() {
         },
       );
 
+      test('incremental LP-to-MIP via addCols and addCol integrality', () {
+        // Stage 1: build and solve continuous LP.
+        // minimize 5*x0 + 4*x1
+        // s.t.     x0 + x1 >= 3.5
+        //          x0 >= 0, x1 in [0, 2]
+        // LP optimal: x0 = 1.5, x1 = 2.0, obj = 15.5.
+        final highs = _createSolver();
+        highs.addRows(lower: [3.5], upper: [double.infinity]);
+        highs.addCols(
+          cost: [5.0, 4.0],
+          lower: [0.0, 0.0],
+          upper: [double.infinity, 2.0],
+          a: Matrix.fromDense([
+            [1.0, 1.0],
+          ], format: MatrixFormat.colwise),
+        );
+        expect(highs.run(), equals(ModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(15.5, _tol));
+        _expectVectorCloseTo(highs.solution.colValue, [1.5, 2.0]);
+        expect(highs.solution.colDual, isNotNull);
+
+        // Stage 2: append an integer column via addCol and a mixed batch via
+        // addCols, transitioning the model into a MIP.
+        // x2 (integer, cost 3.0) covers row 0 with coeff 1.0, bounds [0, 5].
+        // x3 (integer, cost 1.0) + x4 (continuous, cost 2.0) cover a new row
+        // x3 + x4 >= 1.5 with x3 in [0, 5], x4 in [0, 0.25].
+        // Optimal MIP: x0 = 0, x1 = 0.5 (cost 2.0), x2 = 3 (cost 9.0) -> 11.0
+        // plus x3 = 2 (cost 2.0), x4 = 0 -> total obj = 13.0.
+        final x2 = highs.addCol(
+          cost: 3.0,
+          lower: 0.0,
+          upper: 5.0,
+          indices: [0],
+          values: [1.0],
+          integrality: VariableType.integer,
+        );
+        expect(x2, equals(2));
+
+        highs.addRow(lower: 1.5);
+        highs.addCols(
+          cost: [1.0, 2.0],
+          lower: [0.0, 0.0],
+          upper: [5.0, 0.25],
+          a: Matrix.fromDense([
+            [0.0, 0.0],
+            [1.0, 1.0],
+          ], format: MatrixFormat.colwise),
+          integrality: [VariableType.integer, VariableType.continuous],
+        );
+
+        expect(highs.run(), equals(ModelStatus.optimal));
+        expect(highs.objectiveValue, closeTo(13.0, _tol));
+        final mipSol = highs.solution;
+        _expectVectorCloseTo(mipSol.colValue, [0.0, 0.5, 3.0, 2.0, 0.0]);
+        expect(mipSol.colDual, isNull);
+        expect(mipSol.rowDual, isNull);
+      });
+
       test('chip0.py in-place LP re-optimization and deletion', () {
         final highs = _createSolver();
         highs.passLp(
