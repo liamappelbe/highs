@@ -1,4 +1,4 @@
-## 1.1.0-wip
+## 1.1.0
 
 - Add optional `integrality` parameter to `Solver.addVar`, `Solver.addVars`,
   `Solver.addCol`, and `Solver.addCols`.

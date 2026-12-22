@@ -1,6 +1,6 @@
 name: highs
 description: Dart bindings for the HiGHS linear, mixed-integer, and quadratic programming solver.
-version: 1.1.0-wip
+version: 1.1.0
 repository: https://github.com/liamappelbe/highs
 topics:
   - math
